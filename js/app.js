@@ -773,10 +773,22 @@ Reply with ONLY this JSON, no other text:
   catch (e) { toast(tr('error') + ': ' + e.message); return; }
   const plan = normalizePlan(extractJson(text), { stopIds: S.stops.map((x) => x.id), placeIds: S.places.map((x) => x.id) });
   if (!plan.items.length) { showText(tr('build_day'), text || tr('plan_failed'), false); return; }
-  const rows = plan.items.map((i, n) => `<div class="card" style="margin:8px 0"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" class="planpick" data-i="${n}" checked style="width:22px;height:22px;flex:none;margin:2px 0 0;padding:0"><span style="flex:1;min-width:0"><b dir="ltr">${i.time}</b> · <b>${esc(i.name || (i.kind === 'stop' ? S.stops.find((x) => x.id === i.id)?.name : S.places.find((x) => x.id === i.id)?.name) || '')}</b>${i.kind === 'new' ? ` <span class="chip">✨ ${tr('plan_new')}</span>` : i.kind === 'place' ? ` <span class="chip">＋ ${tr('plan_from_saved')}</span>` : ''}
-    <div class="muted">${i.travelMin ? `🚗 ${i.travelMin} ${tr('min_short')}` : ''}${i.durationMin ? ` · ⏱ ${i.durationMin} ${tr('min_short')}` : ''}</div>${i.why ? `<div>${esc(i.why)}</div>` : ''}${i.kind === 'new' && (i.address || i.city) ? `<div class="muted">${esc([i.address, i.city].filter(Boolean).join(', '))}</div>` : ''}</span></label></div>`).join('');
-  showHtml(`<h3>🧭 ${esc(fmtDMY(date))}</h3>${plan.summary ? `<p>${esc(plan.summary)}</p>` : ''}${rows}${plan.tips ? `<p class="muted">💡 ${esc(plan.tips)}</p>` : ''}
-    <p class="muted">${tr('plan_pick_hint')}</p><div class="row"><button type="button" class="btn" id="planapply">${tr('plan_apply')}</button></div>`);
+  const nm = (i) => i.name || (i.kind === 'stop' ? S.stops.find((x) => x.id === i.id)?.name : S.places.find((x) => x.id === i.id)?.name) || '';
+  const rows = plan.items.map((i, n) => `<label class="prow"><input type="checkbox" class="planpick" data-i="${n}" checked>
+    <div class="ptime" dir="ltr">${i.time}</div>
+    <div class="pbody"><div class="ptitle">${esc(nm(i))}${i.kind === 'new' ? ` <span class="chip">✨ ${tr('plan_new')}</span>` : i.kind === 'place' ? ` <span class="chip">＋ ${tr('plan_from_saved')}</span>` : ''}</div>
+      ${i.travelMin || i.durationMin ? `<div class="pmeta">${i.travelMin ? `🚗 ${i.travelMin} ${tr('min_short')}` : ''}${i.durationMin ? ` &nbsp; ⏱ ${i.durationMin} ${tr('min_short')}` : ''}</div>` : ''}
+      ${i.why ? `<div class="pwhy">${esc(i.why)}</div>` : ''}${i.kind === 'new' && (i.address || i.city) ? `<div class="pmeta">📍 ${esc([i.address, i.city].filter(Boolean).join(', '))}</div>` : ''}</div></label>`).join('');
+  showHtml(`<div class="plan"><h3>🧭 ${esc(fmtDMY(date))}</h3>${plan.summary ? `<p>${esc(plan.summary)}</p>` : ''}
+    <div class="ptools"><span class="muted">${tr('plan_pick_hint')}</span><span><button type="button" class="btn sm sec" id="planall">${tr('plan_all')}</button> <button type="button" class="btn sm sec" id="plannone">${tr('plan_clear')}</button></span></div>
+    ${rows}${plan.tips ? `<p class="muted">💡 ${esc(plan.tips)}</p>` : ''}
+    <div class="pbar"><button type="button" class="btn" id="planapply"></button></div></div>`);
+  const picks = () => [...document.querySelectorAll('.planpick')];
+  const upd = () => { const n = picks().filter((c) => c.checked).length; $('#planapply').textContent = `${tr('plan_apply')} (${n}/${plan.items.length})`; $('#planapply').disabled = !n; };
+  picks().forEach((c) => c.addEventListener('change', upd));
+  $('#planall').onclick = () => { picks().forEach((c) => { c.checked = true; }); upd(); };
+  $('#plannone').onclick = () => { picks().forEach((c) => { c.checked = false; }); upd(); };
+  upd();
   $('#planapply').onclick = () => {
     const keep = new Set([...document.querySelectorAll('.planpick:checked')].map((c) => Number(c.dataset.i)));
     if (!keep.size) { toast(tr('plan_none')); return; }
