@@ -124,18 +124,23 @@ export const arrivalFlight = (flights) => [...(flights || [])].filter((f) => f.d
 export const returnFlight = (flights) => [...(flights || [])].filter((f) => f.direction === 'return' && f.from)
   .sort((x, y) => (x.departAt || '9').localeCompare(y.departAt || '9'))[0] || null;
 
-// Ordered waypoints for a day ('all' = whole trip): airport arrival -> stops -> airport departure.
-export function routeWaypoints(stops, flights, day = 'all') {
-  const out = [];
+// Ordered waypoints for a day ('all' = whole trip): arrival airport -> hotel -> stops -> hotel -> departure airport.
+// `hotel` is the primary hotel (a place with coordinates) or null.
+export function routeWaypoints(stops, flights, day = 'all', hotel = null) {
   const a = arrivalFlight(flights), r = returnFlight(flights);
   const aDay = a?.arriveAt ? a.arriveAt.slice(0, 10) : null;
   const rDay = r?.departAt ? r.departAt.slice(0, 10) : null;
-  if (a && (day === 'all' || day === aDay)) out.push({ type: 'airport', flight: a, query: a.to, date: aDay });
-  const sorted = sortStops(stops);
-  sorted.forEach((s, i) => {
-    if ((day === 'all' || s.date === day) && coords(s)) out.push({ type: 'stop', stop: s, n: i + 1, date: s.date || null });
-  });
-  if (r && (day === 'all' || day === rDay)) out.push({ type: 'airport', flight: r, query: r.from, date: rDay, ending: true });
+  const arr = !!a && (day === 'all' || day === aDay);
+  const ret = !!r && (day === 'all' || day === rDay);
+  const dayStops = sortStops(stops).map((s, i) => ({ type: 'stop', stop: s, n: i + 1, date: s.date || null }))
+    .filter((w) => (day === 'all' || w.stop.date === day) && coords(w.stop));
+  const h = hotel && coords(hotel) ? { type: 'hotel', place: hotel, date: null } : null;
+  const out = [];
+  if (arr) out.push({ type: 'airport', flight: a, query: a.to, date: aDay });
+  if (h && (dayStops.length || arr || ret)) out.push(h);
+  out.push(...dayStops);
+  if (h && dayStops.length) out.push({ ...h });
+  if (ret) out.push({ type: 'airport', flight: r, query: r.from, date: rDay, ending: true });
   return out;
 }
 

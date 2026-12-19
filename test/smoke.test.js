@@ -106,8 +106,9 @@ test('documents: tab lists visible docs; cards show attachment button with count
   app().querySelector('[data-v="docs"]').click(); await tick();
   assert.match(app().textContent, /ticket\.pdf/);
 });
-test('flights tab shows flight card; guide sees start-trip button', async () => {
-  assert.ok(app().querySelector('[data-act="startTrip"]'));
+test('flights tab shows flight card; guide sees cover button but no start-trip button', async () => {
+  assert.ok(!app().querySelector('[data-act="startTrip"]'));
+  assert.ok(app().querySelector('[data-act="cover"]'));
   app().querySelector('[data-v="flights"]').click(); await tick();
   assert.match(app().textContent, /TLV → FCO/);
   assert.match(app().textContent, /LY381/);

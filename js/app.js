@@ -169,10 +169,41 @@ async function editTrip() {
   try { await db.collection('trips').doc(S.tripId).update({ name: v.name.trim(), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '' }); } catch { toast(tr('error')); }
 }
 
-async function setStatus(status, msgKey) {
-  if (msgKey && !confirm(tr(msgKey))) return;
-  try { await db.collection('trips').doc(S.tripId).update({ status }); toast(tr(status === 'active' ? 'trip_started' : status === 'finished' ? 'trip_finished' : 'status_planned')); }
-  catch { toast(tr('error')); }
+/* ---------- trip cover photo (guide) ---------- */
+const validCover = (u) => typeof u === 'string' && (u.startsWith('https://') || u.startsWith('data:image/jpeg;base64,'));
+async function coverDataUrl(file) {
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return null;
+  for (const [max, q] of [[720, 0.72], [560, 0.6], [420, 0.5]]) {
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const u = c.toDataURL('image/jpeg', q);
+    if (u.length < 160000) return u;
+  }
+  return null;
+}
+async function setCover(tripId, cover) {
+  try { await db.collection('trips').doc(tripId).update({ cover }); } catch { toast(tr('error')); return; }
+  const t = S.trips.find((x) => x.id === tripId); if (t) t.cover = cover;
+  const d = $('#dlg'); if (d.open) { d.onclose = null; d.close(); }
+  render();
+}
+function coverDialog(tripId) {
+  const t = S.trips.find((x) => x.id === tripId) || (S.trip?.id === tripId ? S.trip : null);
+  showHtml(`<h3>🖼 ${tr('cover_photo')}</h3>${validCover(t?.cover) ? `<img alt="" src="${esc(t.cover)}" style="width:100%;border-radius:12px;margin-bottom:8px">` : ''}
+    <label class="btn" style="display:inline-block">${tr('upload')}<input type="file" id="coverfile" accept="image/*" hidden></label>
+    <label>${tr('cover_url')}</label><input id="coverurl" type="url" inputmode="url" dir="ltr" placeholder="https://…">
+    <div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="coversave">${tr('save')}</button><button type="button" class="btn sm sec" id="coverauto">${tr('cover_auto')}</button></div>`);
+  $('#coverfile').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const u = await coverDataUrl(f);
+    if (!u) { toast(tr('file_too_big')); return; }
+    setCover(tripId, u);
+  };
+  $('#coversave').onclick = () => { const u = safeUrl($('#coverurl').value.trim()); if (u && u.startsWith('https://')) setCover(tripId, u); else toast(tr('error')); };
+  $('#coverauto').onclick = () => setCover(tripId, '');
 }
 
 /* ---------- invites ---------- */
@@ -251,7 +282,11 @@ async function saveItem(kind, id, v) {
     data.lon = lon == null ? FV.delete() : lon;
     if (!id) data.order = (S.stops.reduce((m, s) => Math.max(m, s.order || 0), 0)) + 1;
   }
-  if (kind === 'places' && !id) data.type = TYPE_OF_TAB[S.tab];
+  if (kind === 'places') {
+    if (!id) data.type = TYPE_OF_TAB[S.tab];
+    const g = await geocode([data.address || data.name, data.city, data.country].filter(Boolean).join(', '), S.lang);
+    if (g) { data.lat = g.lat; data.lon = g.lon; }
+  }
   const ref = col.doc(id || undefined);
   try { await ref.set(data, { merge: true }); } catch { toast(tr('error')); return; }
   if ((kind === 'places' || kind === 'stops') && !data.photo) autoPhoto(ref, data);
@@ -495,8 +530,10 @@ function viewHome() {
   const tile = (x) => {
     const c = (x.countries || [])[0] || '';
     const dates = x.startDate ? fd(x.startDate) + (x.endDate && x.endDate !== x.startDate ? ' – ' + fd(x.endDate) : '') : '';
-    return `<div class="tile" data-act="open" data-id="${x.id}" data-country="${esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
-      <img class="cover" alt="" hidden referrerpolicy="no-referrer">
+    const own = validCover(x.cover);
+    return `<div class="tile ${own ? 'has' : ''}" data-act="open" data-id="${x.id}" data-country="${own ? '' : esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
+      <img class="cover" alt="" ${own ? `src="${esc(x.cover)}"` : 'hidden'} referrerpolicy="no-referrer">
+      ${x.role === 'guide' ? `<button type="button" class="covbtn" data-act="coverFor" data-id="${x.id}" aria-label="${tr('cover_photo')}" title="${tr('cover_photo')}">🖼</button>` : ''}
       <div class="shade"></div>
       <span class="chip role">${tr(x.role)}</span>
       <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc((x.countries || []).join(' · '))}</div>${dates ? `<div class="sub">📅 ${esc(dates)}</div>` : ''}</div></div>`;
@@ -593,9 +630,9 @@ function tabContent() {
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
   return header(S.trip.name, 'home') + banner() +
-    `<div>${chips(S.trip.countries)}<span class="chip">${tr(myRole() || 'traveler')}</span><span class="chip">${tr('status_' + (S.trip.status || 'planned'))}</span></div>
+    `<div>${chips(S.trip.countries)}<span class="chip">${tr(myRole() || 'traveler')}</span></div>
     ${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate, { day: 'numeric', month: 'long', year: 'numeric' }))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate, { day: 'numeric', month: 'long', year: 'numeric' })) : ''}</div>` : ''}
-    <div class="row" style="margin:8px 0"><button class="btn sm" data-act="briefing">🔊 ${tr('briefing')}</button><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>${(S.trip.status || 'planned') === 'planned' ? `<button class="btn sm" data-act="startTrip">▶ ${tr('start_trip')}</button>` : S.trip.status === 'active' ? `<button class="btn sm danger" data-act="finishTrip">⏹ ${tr('finish_trip')}</button>` : `<button class="btn sm sec" data-act="reopenTrip">${tr('reopen_trip')}</button>`}` : ''}</div>
+    <div class="row" style="margin:8px 0"><button class="btn sm" data-act="briefing">🔊 ${tr('briefing')}</button><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>${`<button class="btn sm sec" data-act="cover" data-id="${S.tripId}">🖼 ${tr('cover_photo')}</button>`}` : ''}</div>
     <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}">${tr(x)}</button>`).join('')}</div>` + tabContent();
 }
 function viewSettings() {
@@ -632,6 +669,21 @@ async function airportPos(q) {
   try { localStorage.setItem('geo.air', JSON.stringify(c)); } catch { /* ignore */ }
   return c[key];
 }
+// Items saved before they were geocoded get a position on demand (cached on this device; Nominatim allows ~1 request/second).
+async function lazyPos(it) {
+  const c0 = coords(it);
+  if (c0) return c0;
+  const q = [it.address || it.name, it.city, it.country].filter(Boolean).join(', ');
+  if (!q) return null;
+  let c; try { c = JSON.parse(localStorage.getItem('geo.items') || '{}'); } catch { c = {}; }
+  const key = q.toLowerCase();
+  if (key in c) return c[key];
+  await new Promise((r) => setTimeout(r, 1100));
+  const g = await geocode(q, 'en');
+  c[key] = g ? [g.lat, g.lon] : null;
+  try { localStorage.setItem('geo.items', JSON.stringify(c)); } catch { /* ignore */ }
+  return c[key];
+}
 const routeCache = new Map();
 async function roadRoute(pts) {
   if (pts.length < 2 || pts.length > 60) return null;
@@ -648,7 +700,8 @@ async function roadRoute(pts) {
 }
 const fmtDur = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ${tr('hours_short')}` : `${m} ${tr('min_short')}`; };
 function openPoint(w) {
-  if (w.type === 'stop') showHtml(itemCard('stops', w.stop, w.n - 1));
+  if (w.type === 'hotel') showHtml(itemCard('places', w.place));
+  else if (w.type === 'stop') showHtml(itemCard('stops', w.stop, w.n - 1));
   else showHtml(flightCard(w.flight));
 }
 async function initMap() {
@@ -657,14 +710,29 @@ async function initMap() {
   if (S.map) { S.map.remove(); S.map = null; }
   if (!el || typeof L === 'undefined') return;
   const sum = $('#mapsum'), legend = $('#legend'), gm = $('#gmaps');
-  const wps = routeWaypoints(S.stops, S.flights, S.mapDay);
   if (sum) sum.textContent = '…';
+  const stops = [];
+  for (const s of S.stops) {
+    const c = await lazyPos(s);
+    if (tok !== S.mapTok) return;
+    stops.push(c ? { ...s, lat: c[0], lon: c[1] } : s);
+  }
+  const hotels = S.places.filter((p) => p.type === 'hotel').sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+  let hotel = null;
+  for (const h of hotels) {
+    const c = await lazyPos(h);
+    if (tok !== S.mapTok) return;
+    if (c) { hotel = { ...h, lat: c[0], lon: c[1] }; break; }
+  }
+  const wps = routeWaypoints(stops, S.flights, S.mapDay, hotel);
   for (const w of wps) {
     if (w.type === 'airport') w.pos = await airportPos(w.query);
+    else if (w.type === 'hotel') w.pos = coords(w.place);
     else w.pos = coords(w.stop);
     if (tok !== S.mapTok) return;
   }
   const pts = wps.filter((w) => w.pos);
+  const missing = wps.filter((w) => !w.pos && w.type === 'airport').map((w) => w.query);
   if (!pts.length) { el.style.display = 'none'; if (sum) sum.textContent = tr('map_empty'); return; }
   el.style.display = '';
   const dates = mapDays(S.stops, S.flights);
@@ -677,22 +745,23 @@ async function initMap() {
   pts.forEach((w, i) => {
     if (i === 0) return;
     const prev = pts[i - 1];
-    const color = w.type === 'airport' ? colorOf(prev) : colorOf(w);
+    const color = w.type !== 'stop' ? colorOf(prev) : colorOf(w);
     const line = legs?.[i - 1]?.line || [prev.pos, w.pos];
     L.polyline(line, { color, weight: 5, opacity: 0.85, dashArray: legs ? null : '6 8' }).addTo(S.map);
   });
   pts.forEach((w) => {
     const c = colorOf(w);
-    const html = w.type === 'airport' ? `<span class="pin air">✈</span>` : w.stop.visited ? `<span class="pin done">✓</span>` : `<span class="pin" style="background:${c}">${w.n}</span>`;
-    const name = w.type === 'airport' ? `✈ ${esc(w.query)}` : esc(w.stop.name);
-    L.marker(w.pos, { icon: L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] }), title: w.type === 'airport' ? w.query : w.stop.name })
+    const html = w.type === 'airport' ? `<span class="pin air">✈</span>` : w.type === 'hotel' ? `<span class="pin hotel">🏨</span>` : w.stop.visited ? `<span class="pin done">✓</span>` : `<span class="pin" style="background:${c}">${w.n}</span>`;
+    const name = w.type === 'airport' ? `✈ ${esc(w.query)}` : w.type === 'hotel' ? `🏨 ${esc(w.place.name)}` : esc(w.stop.name);
+    L.marker(w.pos, { icon: L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] }), title: w.type === 'airport' ? w.query : w.type === 'hotel' ? w.place.name : w.stop.name })
       .addTo(S.map).on('click', () => openPoint(w)).bindTooltip(name);
   });
   S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
   if (legs) {
     const km = legs.reduce((a, l) => a + l.dist, 0) / 1000, dur = legs.reduce((a, l) => a + l.dur, 0);
     if (sum) sum.textContent = `🚗 ${km.toFixed(km < 10 ? 1 : 0)} ${tr('km')} · ${fmtDur(dur)} · ${pts.length} ${tr('points')}`;
-  } else if (sum) sum.textContent = `${pts.length} ${tr('points')}`;
+  } else if (sum) sum.textContent = pts.length < 2 ? tr('map_need_two') : `${pts.length} ${tr('points')}`;
+  if (sum && missing.length) sum.textContent += ` · ${tr('airport_unknown')}: ${missing.join(', ')}`;
   const doneChip = pts.some((w) => w.stop?.visited) ? `<span class="chip done">✓ ${tr('visited')}</span>` : '';
   if (legend) legend.innerHTML = doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
   if (gm) { gm.href = 'https://www.google.com/maps/dir/' + ll.slice(0, 20).map((p) => p.join(',')).join('/'); gm.hidden = ll.length < 2; }
@@ -729,7 +798,7 @@ document.addEventListener('click', (e) => {
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(kind === 'trip' ? 'trip' : attKey(kind, id)), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
     leaveTrip: leaveThisTrip, delTrip: deleteTrip,
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
-    startTrip: () => setStatus('active', 'confirm_start'), finishTrip: () => setStatus('finished', 'confirm_finish'), reopenTrip: () => setStatus('planned'),
+    cover: () => coverDialog(id), coverFor: () => coverDialog(id),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
   }[act];
@@ -744,7 +813,7 @@ document.addEventListener('change', (e) => {
   if (k === 'provider') localStorage.setItem('ai.provider', e.target.value);
   if (k === 'key') localStorage.setItem('ai.key', e.target.value.trim());
 });
-document.addEventListener('error', (e) => { if (e.target.classList?.contains('photo')) e.target.style.display = 'none'; }, true);
+document.addEventListener('error', (e) => { if (e.target.classList?.contains('photo') || e.target.classList?.contains('cover')) e.target.style.display = 'none'; }, true);
 addEventListener('online', render); addEventListener('offline', render);
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
 applyLang(); render();
