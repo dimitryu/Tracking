@@ -87,9 +87,12 @@ auth.onAuthStateChanged((u) => {
 }
 
 /* ---------- data ---------- */
-function startHome() {
+function startHome(viaRole = false) {
   if (S.homeUnsub) S.homeUnsub();
-  S.homeUnsub = db.collectionGroup('members').where('uid', '==', uid()).onSnapshot(async (snap) => {
+  // Fallback query uses the (uid, role) composite index, in case the single-field exemption is missing.
+  let q = db.collectionGroup('members').where('uid', '==', uid());
+  if (viaRole) q = q.where('role', 'in', ['guide', 'traveler']);
+  S.homeUnsub = q.onSnapshot(async (snap) => {
     const list = await Promise.all(snap.docs.map(async (d) => {
       const ref = d.ref.parent.parent;
       const ts = await ref.get().catch(() => null);
@@ -99,7 +102,11 @@ function startHome() {
     list.filter(Boolean).forEach((x) => byId.set(x.id, x));
     S.trips = [...byId.values()].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
     render();
-  }, (e) => { console.error(e); toast(tr('error')); });
+  }, (e) => {
+    console.error(e);
+    if (e.code === 'failed-precondition' && !viaRole) { startHome(true); return; }
+    toast(tr('error') + ': ' + (e.code || e.message));
+  });
 }
 function openTrip(id) {
   leaveTrip();
