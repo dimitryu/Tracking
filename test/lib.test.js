@@ -152,14 +152,19 @@ test('sortTrips: by date (undated last) and by country A-Z', () => {
   assert.deepEqual(sortTrips([{ id: 1, countries: ['ישראל'] }, { id: 2, countries: ['גאורגיה'] }], 'alpha', 'he-IL').map((x) => x.id), [2, 1]);
 });
 
-test('routeWaypoints with a hotel: airport -> hotel -> stops -> hotel -> airport; normal day starts/ends at hotel', () => {
-  const stops = [{ id: 'a', date: '2027-01-02', lat: 1, lon: 1 }, { id: 'b', date: '2027-01-03', lat: 2, lon: 2 }];
-  const fl = [{ direction: 'outbound', to: 'FCO', arriveAt: '2027-01-01T07:00' }, { direction: 'return', from: 'FCO', departAt: '2027-01-04T20:00' }];
-  const hotel = { id: 'h', lat: 9, lon: 9 };
-  const name = (w) => (w.type === 'airport' ? 'air' : w.type === 'hotel' ? 'H' : w.stop.id);
-  assert.deepEqual(routeWaypoints(stops, fl, 'all', hotel).map(name), ['air', 'H', 'a', 'b', 'H', 'air']);
-  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-02', hotel).map(name), ['H', 'a', 'H']);
-  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-01', hotel).map(name), ['air', 'H']);
-  assert.deepEqual(routeWaypoints([], fl, 'all', hotel).map(name), ['air', 'H', 'air']);
-  assert.deepEqual(routeWaypoints(stops, [], 'all', null).map(name), ['a', 'b']);
+test('routeWaypoints with hotels: stay dates decide where each day starts and ends', () => {
+  const name = (w) => (w.type === 'airport' ? 'air' : w.type === 'hotel' ? w.place.id : w.stop.id);
+  const stops = [{ id: 'a', date: '2027-01-02', lat: 1, lon: 1 }, { id: 'b', date: '2027-01-03', lat: 2, lon: 2 }, { id: 'c', date: '2027-01-04', lat: 3, lon: 3 }];
+  const h1 = { id: 'H1', lat: 9, lon: 9, checkIn: '2027-01-01', checkOut: '2027-01-03' };
+  const h2 = { id: 'H2', lat: 8, lon: 8, checkIn: '2027-01-03', checkOut: '2027-01-05' };
+  assert.deepEqual(routeWaypoints(stops, [], 'all', [h1, h2]).map(name), ['H1', 'a', 'H1', 'b', 'H2', 'c', 'H2']);
+  assert.deepEqual(routeWaypoints(stops, [], '2027-01-03', [h1, h2]).map(name), ['H1', 'b', 'H2']);
+  const fl = [{ direction: 'outbound', to: 'FCO', arriveAt: '2027-01-01T07:00' }, { direction: 'return', from: 'FCO', departAt: '2027-01-05T20:00' }];
+  assert.deepEqual(routeWaypoints(stops, fl, 'all', [h1, h2]).map(name), ['air', 'H1', 'a', 'H1', 'b', 'H2', 'c', 'H2', 'air']);
+  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-05', [h1, h2]).map(name), ['H2', 'air']);
+  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-01', [h1, h2]).map(name), ['air', 'H1']);
+  // undated hotel = single base used every day
+  const base = { id: 'B', lat: 9, lon: 9 };
+  assert.deepEqual(routeWaypoints(stops.slice(0, 1), [], 'all', [base]).map(name), ['B', 'a', 'B']);
+  assert.deepEqual(routeWaypoints(stops, [], 'all', []).map(name), ['a', 'b', 'c']);
 });

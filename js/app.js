@@ -256,7 +256,7 @@ async function removeMember(memberUid) {
 
 /* ---------- items (stops / places / contacts) ---------- */
 const TYPE_OF_TAB = { restaurants: 'restaurant', attractions: 'attraction', hotels: 'hotel' };
-const fieldsFor = (kind) => {
+const fieldsFor = (kind, type) => {
   const f = (k, label, extra = {}) => ({ k, label: tr(label), ...extra });
   if (kind === 'flights') return [
     f('direction', 'direction', { type: 'select', options: [['outbound', tr('outbound')], ['return', tr('return')], ['other', tr('other')]] }),
@@ -264,7 +264,9 @@ const fieldsFor = (kind) => {
     f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
     f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
   if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
-  if (kind === 'places') return [f('name', 'stop_name', { required: true }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'places') return [f('name', 'stop_name', { required: true }),
+    ...(type === 'hotel' ? [f('checkIn', 'check_in', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('checkOut', 'check_out', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate })] : []),
+    f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 async function saveItem(kind, id, v) {
@@ -305,12 +307,14 @@ async function refreshPhoto(kind, id) {
 }
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
 async function addItem(kind) {
-  const v = await openForm(tr('add'), fieldsFor(kind));
+  const v = await openForm(tr('add'), fieldsFor(kind, TYPE_OF_TAB[S.tab]));
+  if (v && v.checkIn && v.checkOut && v.checkOut < v.checkIn) { toast(tr('check_out') + ' < ' + tr('check_in')); return; }
   if (v) saveItem(kind, null, v);
 }
 async function editItem(kind, id) {
   const it = listFor(kind).find((x) => x.id === id);
-  const v = await openForm(tr('edit'), fieldsFor(kind), it);
+  const v = await openForm(tr('edit'), fieldsFor(kind, it?.type), it);
+  if (v && v.checkIn && v.checkOut && v.checkOut < v.checkIn) { toast(tr('check_out') + ' < ' + tr('check_in')); return; }
   if (v) saveItem(kind, id, v);
 }
 async function delItem(kind, id) {
@@ -579,7 +583,7 @@ function itemCard(kind, it, idx) {
   const photo = typeof it.photo === 'string' && it.photo.startsWith('https://') ? `<img class="photo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(it.photo)}">` : '';
   const rich = kind === 'stops' || kind === 'places';
   return `<div class="card">${photo}<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}${kind === 'stops' && it.visited ? ` <span class="chip done">✓ ${tr('visited')}</span>` : ''}</h3>
-    ${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
+    ${kv('check_in', esc(it.checkIn ? fmtDate(it.checkIn, { day: 'numeric', month: 'short', year: 'numeric' }) : ''))}${kv('check_out', esc(it.checkOut ? fmtDate(it.checkOut, { day: 'numeric', month: 'short', year: 'numeric' }) : ''))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
       ${callBtn(it.phone)}
@@ -704,6 +708,19 @@ function openPoint(w) {
   else if (w.type === 'stop') showHtml(itemCard('stops', w.stop, w.n - 1));
   else showHtml(flightCard(w.flight));
 }
+const TYPE_ICON = { restaurant: '🍽', attraction: '🎯', hotel: '🏨' };
+// Saved places that are not (yet) route stops: small markers; tapping one opens its card, where a guide can add it to the route.
+async function addPlaceMarkers(tok, wps) {
+  const inRoute = new Set(wps.filter((w) => w.type === 'hotel').map((w) => w.place.id));
+  S.stops.forEach((x) => { if (x.placeId) inRoute.add(x.placeId); });
+  for (const p of S.places.filter((x) => !inRoute.has(x.id))) {
+    const c = await lazyPos(p);
+    if (tok !== S.mapTok || !S.map) return;
+    if (!c) continue;
+    L.marker(c, { icon: L.divIcon({ className: '', html: `<span class="pin place">${TYPE_ICON[p.type] || '📍'}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] }), title: p.name, zIndexOffset: -500 })
+      .addTo(S.map).on('click', () => openPoint({ type: 'hotel', place: p })).bindTooltip(esc(p.name));
+  }
+}
 async function initMap() {
   const tok = ++S.mapTok;
   const el = $('#map');
@@ -718,13 +735,13 @@ async function initMap() {
     stops.push(c ? { ...s, lat: c[0], lon: c[1] } : s);
   }
   const hotels = S.places.filter((p) => p.type === 'hotel').sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
-  let hotel = null;
+  const hotelsPos = [];
   for (const h of hotels) {
     const c = await lazyPos(h);
     if (tok !== S.mapTok) return;
-    if (c) { hotel = { ...h, lat: c[0], lon: c[1] }; break; }
+    if (c) hotelsPos.push({ ...h, lat: c[0], lon: c[1] });
   }
-  const wps = routeWaypoints(stops, S.flights, S.mapDay, hotel);
+  const wps = routeWaypoints(stops, S.flights, S.mapDay, hotelsPos);
   for (const w of wps) {
     if (w.type === 'airport') w.pos = await airportPos(w.query);
     else if (w.type === 'hotel') w.pos = coords(w.place);
@@ -757,13 +774,15 @@ async function initMap() {
       .addTo(S.map).on('click', () => openPoint(w)).bindTooltip(name);
   });
   S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
+  addPlaceMarkers(tok, wps);
   if (legs) {
     const km = legs.reduce((a, l) => a + l.dist, 0) / 1000, dur = legs.reduce((a, l) => a + l.dur, 0);
     if (sum) sum.textContent = `🚗 ${km.toFixed(km < 10 ? 1 : 0)} ${tr('km')} · ${fmtDur(dur)} · ${pts.length} ${tr('points')}`;
   } else if (sum) sum.textContent = pts.length < 2 ? tr('map_need_two') : `${pts.length} ${tr('points')}`;
   if (sum && missing.length) sum.textContent += ` · ${tr('airport_unknown')}: ${missing.join(', ')}`;
   const doneChip = pts.some((w) => w.stop?.visited) ? `<span class="chip done">✓ ${tr('visited')}</span>` : '';
-  if (legend) legend.innerHTML = doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
+  const hint = S.places.length ? `<div class="muted" style="width:100%;margin-top:4px">${tr('map_places_hint')}</div>` : '';
+  if (legend) legend.innerHTML = hint + doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
   if (gm) { gm.href = 'https://www.google.com/maps/dir/' + ll.slice(0, 20).map((p) => p.join(',')).join('/'); gm.hidden = ll.length < 2; }
 }
 function draw() {
