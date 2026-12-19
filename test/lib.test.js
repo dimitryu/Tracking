@@ -187,3 +187,27 @@ test('a stop that is the hotel does not get a duplicate hotel pin', () => {
   const stops = [{ id: 's', date: '2027-01-02', time: '08:00', lat: 5, lon: 5, placeId: 'P' }, { id: 't', date: '2027-01-02', time: '10:00', lat: 6, lon: 6 }];
   assert.deepEqual(routeWaypoints(stops, [], 'all', [h]).map(name), ['s', 't', 'H']);
 });
+
+import { extractJson, normalizePlan } from '../js/lib.js';
+test('extractJson finds JSON inside chatter and survives garbage', () => {
+  assert.deepEqual(extractJson('Sure! ```json\n{"a":1}\n``` done'), { a: 1 });
+  assert.equal(extractJson('no json'), null);
+  assert.equal(extractJson('{broken'), null);
+});
+test('normalizePlan keeps only applicable items, sorted by time', () => {
+  const raw = { summary: 'x', plan: [
+    { ref: 'stop:s1', name: 'A', time: '10:30', travelMinFromPrev: 20 },
+    { ref: 'stop:ghost', name: 'G', time: '09:00' },            // unknown stop with a name -> treated as new
+    { ref: 'place:p1', name: 'P', time: '9:00' },               // bad time -> dropped
+    { ref: 'place:p1', name: 'P', time: '12:00', durationMin: 90 },
+    { ref: 'place:p1', name: 'P again', time: '15:00' },         // duplicate ref -> dropped
+    { ref: 'new', name: 'Cafe', time: '08:45', type: 'restaurant', why: 'breakfast' },
+    { ref: 'new', time: '17:00' },                               // no name -> dropped
+  ] };
+  const p = normalizePlan(raw, { stopIds: ['s1'], placeIds: ['p1'] });
+  assert.deepEqual(p.items.map((i) => `${i.time}:${i.kind}:${i.id || i.name}`), ['08:45:new:Cafe', '09:00:new:G', '10:30:stop:s1', '12:00:place:p1']);
+  assert.equal(p.items[3].durationMin, 90);
+  assert.equal(p.items[2].travelMin, 20);
+  assert.equal(p.items[0].type, 'restaurant');
+  assert.deepEqual(normalizePlan(null).items, []);
+});

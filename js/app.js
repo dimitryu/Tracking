@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
 import { geocode } from './geo.js';
@@ -312,14 +312,22 @@ async function saveItem(kind, id, v) {
     if (isFinite(lat) && isFinite(lon) && (!old || lat !== Number(old.lat) || lon !== Number(old.lon))) { data.lat = lat; data.lon = lon; manual = true; }
     if (!id) data.order = (S.stops.reduce((m, s) => Math.max(m, s.order || 0), 0)) + 1;
   }
-  if (kind === 'places' && !id) data.type = TYPE_OF_TAB[S.tab];
+  if (kind === 'places' && !id) data.type = data.type || TYPE_OF_TAB[S.tab];
   const ref = col.doc(id || undefined);
-  const linked = kind === 'places' && id ? S.stops.filter((x) => x.placeId === id) : [];
+  // A route stop and the saved place it came from are one thing: changes go both ways (not date/time/notes, which belong to the stop).
+  const pid = id ? (kind === 'places' ? id : kind === 'stops' ? old?.placeId : null) : null;
+  const sref = (x) => db.doc(`trips/${S.tripId}/stops/${x}`);
+  const peers = [];
+  if (pid) {
+    if (kind === 'stops' && S.places.some((p) => p.id === pid)) peers.push(db.doc(`trips/${S.tripId}/places/${pid}`));
+    S.stops.filter((x) => x.placeId === pid && x.id !== id).forEach((x) => peers.push(sref(x.id)));
+  }
   const batch = db.batch();
   batch.set(ref, data, { merge: true });
   const mirror = Object.fromEntries(MIRROR.filter((k) => k in data).map((k) => [k, data[k]]));
-  linked.forEach((x) => batch.update(db.doc(`trips/${S.tripId}/stops/${x.id}`), mirror));
-  try { await batch.commit(); } catch { toast(tr('error')); return; } // text changes show everywhere at once (local snapshot)
+  if (manual) { mirror.lat = data.lat; mirror.lon = data.lon; }
+  if (Object.keys(mirror).length) peers.forEach((r) => batch.update(r, mirror));
+  try { await batch.commit(); } catch { toast(tr('error')); return null; } // text changes show everywhere at once (local snapshot)
   if (!data.photo && !(old && old.photo)) autoPhoto(ref, { ...old, ...data });
   // The position follows the address in the background (also when the address was edited).
   const moved = !old || GEO_KEYS.some((k) => (old[k] || '') !== (data[k] || ''));
@@ -328,10 +336,11 @@ async function saveItem(kind, id, v) {
       if (!g) { if (kind === 'stops') toast(tr('geocode_fail')); return; }
       const b2 = db.batch();
       b2.update(ref, { lat: g.lat, lon: g.lon });
-      linked.forEach((x) => b2.update(db.doc(`trips/${S.tripId}/stops/${x.id}`), { lat: g.lat, lon: g.lon }));
+      peers.forEach((r) => b2.update(r, { lat: g.lat, lon: g.lon }));
       await b2.commit();
     }).catch(() => {});
   }
+  return ref.id;
 }
 // Best-effort photo (own website, then Wikipedia/Commons). Runs in the background, never blocks saving.
 function autoPhoto(ref, d) {
@@ -654,7 +663,7 @@ function tabContent() {
     let n = -1;
     const body = S.stops.length ? groupByDay(S.stops).map((grp) =>
       `<h4 style="margin:16px 0 0;color:var(--brand)">${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')}</h4>` + grp.items.map((s) => itemCard('stops', s, ++n)).join('')).join('') : `<p class="muted">${tr('empty')}</p>`;
-    return `${mapBlock()}${body}${add('stops')}`;
+    return `${g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : ''}${mapBlock()}${body}${add('stops')}`;
   }
   if (S.tab === 'flights') {
     const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
@@ -697,6 +706,79 @@ async function toggleVisited(id) {
   if (!it) return;
   try { await db.doc(`trips/${S.tripId}/stops/${id}`).update({ visited: !it.visited }); } catch { toast(tr('error')); return; }
   const d = $('#dlg'); if (d.open) { d.onclose = null; d.close(); }
+}
+/* ---------- AI day planner ---------- */
+const hhmm = (v) => (/^\d{2}:\d{2}/.test(v || '') ? v.slice(0, 5) : '');
+async function buildDay() {
+  if (!aiKey()) { toast(tr('ai_need_key')); return; }
+  const days = mapDays(S.stops, S.flights);
+  const v = await openForm(tr('build_day'), [
+    { k: 'date', label: tr('date'), type: 'date', required: true, min: S.trip.startDate, max: S.trip.endDate },
+    { k: 'prefs', label: tr('plan_prefs'), type: 'textarea' },
+  ], { date: S.mapDay !== 'all' ? S.mapDay : days[0] || S.trip.startDate || '' });
+  if (!v) return;
+  const date = v.date;
+  const dayStops = sortStops(S.stops.filter((x) => x.date === date || !x.date));
+  const inRoute = new Set(S.stops.map((x) => x.placeId).filter(Boolean));
+  const free = S.places.filter((p) => !inRoute.has(p.id) && p.type !== 'hotel');
+  const hotels = S.places.filter((p) => p.type === 'hotel').sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+  const hm = hotelFor(hotels, date, 'morning'), he = hotelFor(hotels, date, 'evening');
+  const pos = (x) => { const c = coords(x); return c ? ` @${c[0].toFixed(4)},${c[1].toFixed(4)}` : ''; };
+  const line = (x, extra = '') => `${x.name}${[x.address, x.city, x.country].filter(Boolean).length ? ' — ' + [x.address, x.city, x.country].filter(Boolean).join(', ') : ''}${pos(x)}${extra}`;
+  const fl = [arrivalFlight(S.flights), returnFlight(S.flights)].filter(Boolean)
+    .map((f) => (f.arriveAt?.startsWith(date) && f.direction === 'outbound' ? `ARRIVAL ${f.from}→${f.to} lands ${hhmm(f.arriveAt.slice(11))}` : f.departAt?.startsWith(date) && f.direction === 'return' ? `DEPARTURE ${f.from}→${f.to} takes off ${hhmm(f.departAt.slice(11))}` : null)).filter(Boolean);
+  const known = [...S.stops, ...S.places].map((x) => x.name).filter(Boolean);
+  const n = dayNumber(S.trip.startDate, date);
+  const prompt = `You are an expert local trip planner. Build the best itinerary for ONE day of a group/family trip.
+Trip: "${S.trip.name}"${(S.trip.countries || []).length ? ', countries: ' + S.trip.countries.join(', ') : ''}. Date: ${fmtDMY(date)}${n ? ' (day ' + n + ')' : ''}.
+Write every text value in ${{ he: 'Hebrew', ru: 'Russian', en: 'English' }[S.lang] || 'English'}.
+Hotel where the day starts: ${hm ? line(hm) : 'unknown'}. Hotel where the night is spent: ${he ? line(he) : 'unknown'}.
+Flights that day: ${fl.join('; ') || 'none'}.
+Existing stops for this day (MUST all appear in the plan; keep a stop's time if it has one; visited=true means already done, keep it as is):
+${dayStops.map((x) => `- ref stop:${x.id} | ${line(x, ` | time ${hhmm(x.time) || 'not set'}${x.visited ? ' | visited=true' : ''}`)}`).join('\n') || '- none'}
+Saved places not yet in the route (use them when they fit this day):
+${free.map((x) => `- ref place:${x.id} | ${x.type} | ${line(x)}`).join('\n') || '- none'}
+Already known to the group (do NOT suggest again): ${known.join('; ') || 'nothing'}.
+Traveler preferences: ${v.prefs || 'none given'}.
+Rules:
+1. Order the day sensibly, minimizing driving. Estimate realistic travel time between consecutive items from the coordinates/addresses (road travel in that country, winter conditions if relevant), starting from the hotel/airport. Add buffers.
+2. Respect flights, check-in/out, meals (lunch and dinner slots) and typical opening hours. Do not overload: at most 8 items, a relaxed pace for families.
+3. If the day has free time, or little or nothing is planned, fill the gaps with 3-6 well-known, well-reviewed places that are really near the base (use web search for current recommendations if you can). Mark them ref "new" and give the exact name, street address and city so they can be located.
+4. Never invent places; if unsure a place exists, leave it out.
+Reply with ONLY this JSON, no other text:
+{"summary":"1-2 sentences","plan":[{"ref":"stop:ID | place:ID | new","name":"","time":"HH:MM","durationMin":60,"travelMinFromPrev":15,"address":"","city":"","type":"restaurant|attraction","why":"short reason"}],"tips":"short practical tips for the day"}`;
+  toast(tr('plan_working'));
+  let text;
+  try { text = await askAI(prompt, S.lang, aiKey(), aiProvider(), { maxTokens: 3500, json: true, web: true }); }
+  catch (e) { toast(tr('error') + ': ' + e.message); return; }
+  const plan = normalizePlan(extractJson(text), { stopIds: S.stops.map((x) => x.id), placeIds: S.places.map((x) => x.id) });
+  if (!plan.items.length) { showText(tr('build_day'), text || tr('plan_failed'), false); return; }
+  const rows = plan.items.map((i) => `<div class="card" style="margin:8px 0"><b dir="ltr">${i.time}</b> · <b>${esc(i.name || (i.kind === 'stop' ? S.stops.find((x) => x.id === i.id)?.name : S.places.find((x) => x.id === i.id)?.name) || '')}</b>${i.kind === 'new' ? ` <span class="chip">✨ ${tr('plan_new')}</span>` : i.kind === 'place' ? ` <span class="chip">＋ ${tr('plan_from_saved')}</span>` : ''}
+    <div class="muted">${i.travelMin ? `🚗 ${i.travelMin} ${tr('min_short')}` : ''}${i.durationMin ? ` · ⏱ ${i.durationMin} ${tr('min_short')}` : ''}</div>${i.why ? `<div>${esc(i.why)}</div>` : ''}${i.kind === 'new' && (i.address || i.city) ? `<div class="muted">${esc([i.address, i.city].filter(Boolean).join(', '))}</div>` : ''}</div>`).join('');
+  showHtml(`<h3>🧭 ${esc(fmtDMY(date))}</h3>${plan.summary ? `<p>${esc(plan.summary)}</p>` : ''}${rows}${plan.tips ? `<p class="muted">💡 ${esc(plan.tips)}</p>` : ''}
+    <div class="row"><button type="button" class="btn" id="planapply">${tr('plan_apply')}</button></div>`);
+  $('#planapply').onclick = () => applyPlan(date, plan);
+}
+async function applyPlan(date, plan) {
+  const d = $('#dlg'); if (d.open) { d.onclose = null; d.close(); }
+  toast(tr('loading'));
+  let order = S.stops.reduce((m, x) => Math.max(m, x.order || 0), 0);
+  try {
+    for (const i of plan.items) {
+      if (i.kind === 'stop') {
+        const st = S.stops.find((x) => x.id === i.id);
+        if (st && (st.time !== i.time || st.date !== date)) await db.doc(`trips/${S.tripId}/stops/${st.id}`).update({ time: i.time, date, order: ++order });
+      } else if (i.kind === 'place') {
+        const p = S.places.find((x) => x.id === i.id);
+        if (p) await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date, time: i.time, notes: i.why, lat: coords(p) ? coords(p)[0] : '', lon: coords(p) ? coords(p)[1] : '', placeId: p.id });
+      } else {
+        const country = (S.trip.countries || [])[0] || '';
+        const pid = await saveItem('places', null, { name: i.name, address: i.address, city: i.city, country, type: i.type });
+        await saveItem('stops', null, { name: i.name, address: i.address, city: i.city, country, date, time: i.time, notes: i.why, lat: '', lon: '', ...(pid ? { placeId: pid } : {}) });
+      }
+    }
+    toast(tr('plan_applied'));
+  } catch { toast(tr('error')); }
 }
 /* ---------- route map ---------- */
 const AIR_RE = /airport|аэропорт|נמל|שדה/i;
@@ -861,7 +943,7 @@ document.addEventListener('click', (e) => {
     back: () => { S.view = S.prev === 'trip' && S.tripId ? 'trip' : 'home'; render(); },
     tab: () => { S.tab = v; render(); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
-    visit: () => toggleVisited(id), up: () => moveStop(id, -1), down: () => moveStop(id, 1),
+    visit: () => toggleVisited(id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
     leaveTrip: leaveThisTrip, delTrip: deleteTrip,
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),

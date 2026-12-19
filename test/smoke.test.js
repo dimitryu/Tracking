@@ -77,6 +77,7 @@ test('route tab: map day selector, visited toggle for guide', async () => {
   app().querySelector('[data-v="route"]').click(); await tick();
   assert.ok(app().querySelector('select[data-map="day"]'), 'map day selector');
   assert.ok(app().querySelector('[data-act="visit"]'), 'visited button');
+  assert.ok(app().querySelector('[data-act="buildDay"]'), 'AI day planner button');
 });
 test('place cards have details/listen icons and add-to-route (guide)', async () => {
   app().querySelector('[data-v="restaurants"]').click(); await tick();

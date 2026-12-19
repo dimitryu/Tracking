@@ -188,3 +188,34 @@ export const attsFor = (kind, id, placeId) => [`${kind}:${id}`, ...(kind === 'st
 export const docsForMany = (docs, atts) => (docs || []).filter((d) => atts.includes(d.attachedTo));
 export const fmtDMY = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
 export const fmtDMYHM = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(v || ''); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : fmtDMY(v); };
+
+// ---- AI day planner helpers ----
+export function extractJson(text) {
+  const s = String(text || '');
+  const a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try { return JSON.parse(s.slice(a, b + 1)); } catch { return null; }
+}
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const clip = (v, n = 200) => String(v ?? '').trim().slice(0, n);
+const num = (v, max) => { const x = Math.round(Number(v)); return Number.isFinite(x) && x >= 0 ? Math.min(x, max) : 0; };
+// Accept only what the app can apply: known stop/place ids, valid HH:MM times, sane numbers. Everything else is dropped.
+export function normalizePlan(raw, { stopIds = [], placeIds = [] } = {}) {
+  const items = [], seen = new Set();
+  for (const it of Array.isArray(raw?.plan) ? raw.plan : []) {
+    if (!it || !TIME_RE.test(String(it.time || ''))) continue;
+    const ref = clip(it.ref, 80);
+    let kind = 'new', id = null;
+    if (ref.startsWith('stop:') && stopIds.includes(ref.slice(5))) { kind = 'stop'; id = ref.slice(5); }
+    else if (ref.startsWith('place:') && placeIds.includes(ref.slice(6))) { kind = 'place'; id = ref.slice(6); }
+    else if (!clip(it.name)) continue;
+    if (id) { if (seen.has(kind + id)) continue; seen.add(kind + id); }
+    items.push({
+      kind, id, name: clip(it.name), time: it.time, durationMin: num(it.durationMin, 600), travelMin: num(it.travelMinFromPrev ?? it.travelMin, 600),
+      address: clip(it.address), city: clip(it.city), type: ['restaurant', 'attraction'].includes(it.type) ? it.type : 'attraction', why: clip(it.why, 300),
+    });
+    if (items.length >= 12) break;
+  }
+  items.sort((a, b) => a.time.localeCompare(b.time));
+  return { summary: clip(raw?.summary, 500), tips: clip(raw?.tips, 500), items };
+}
