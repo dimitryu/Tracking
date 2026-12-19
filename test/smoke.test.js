@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import fs from 'node:fs';
+
+// Boots the real js/app.js against a stubbed Firebase and checks the rendered screens.
+const html = fs.readFileSync('index.html', 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+const dom = new JSDOM(html, { url: 'https://dimitryu.github.io/Tracking/', pretendToBeVisual: true });
+const { window } = dom;
+for (const k of ['window', 'document', 'localStorage', 'sessionStorage', 'location', 'history', 'FormData', 'requestAnimationFrame', 'cancelAnimationFrame', 'addEventListener']) {
+  Object.defineProperty(globalThis, k, { value: k === 'window' ? window : (typeof window[k] === 'function' ? window[k].bind(window) : window[k]), configurable: true, writable: true });
+}
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+
+const trip = { name: 'Italy & France', countries: ['Italy', 'France'] };
+const snapOf = (docs) => ({ docs });
+const colData = {
+  members: [{ id: 'u1', data: () => ({ uid: 'u1', role: 'guide', name: 'Dima' }) }],
+  stops: [{ id: 's1', data: () => ({ name: 'Colosseum', address: 'Rome', country: 'Italy', lat: 41.89, lon: 12.49, order: 1 }) }],
+  places: [{ id: 'p1', data: () => ({ name: 'Trattoria <b>X</b>', type: 'restaurant' }) }],
+  contacts: [],
+};
+const ref = (name) => ({
+  get: async () => ({ exists: true, data: () => trip }),
+  onSnapshot(cb) { if (name === 'trip') cb({ exists: true, data: () => trip }); else cb(snapOf(colData[name] || [])); return () => {}; },
+  orderBy() { return this; },
+  collection(n) { return ref(n); },
+  doc() { return ref('trip'); },
+});
+const memberDoc = { data: () => ({ role: 'guide' }), ref: { parent: { parent: { id: 't1', get: async () => ({ exists: true, data: () => trip }) } } } };
+const user = { uid: 'u1', email: 'a@b.c', displayName: 'Dima' };
+globalThis.L = undefined;
+globalThis.firebase = { firestore: { FieldValue: { serverTimestamp: () => 'ts', delete: () => 'del' }, Timestamp: { fromMillis: (m) => m } }, auth: { GoogleAuthProvider: function () {} } };
+let authCb;
+globalThis.auth = { onAuthStateChanged: (cb) => { authCb = cb; }, getRedirectResult: async () => {}, signOut() {} };
+globalThis.db = {
+  collection: (n) => ref(n === 'trips' ? 'trip' : n), doc: () => ref('trip'),
+  collectionGroup: () => ({ where: () => ({ onSnapshot: (cb) => { cb(snapOf([memberDoc])); return () => {}; } }) }),
+  batch: () => ({ set() {}, update() {}, commit: async () => {} }),
+};
+const tick = () => new Promise((r) => setTimeout(r, 40));
+await import('../js/app.js');
+const app = () => document.querySelector('#app');
+
+test('login screen renders when signed out', async () => {
+  authCb(null); await tick();
+  assert.match(app().textContent, /Google|גוגל/);
+});
+test('home lists trip with countries, RTL for Hebrew', async () => {
+  authCb(user); await tick();
+  assert.equal(document.documentElement.dir, 'rtl');
+  assert.match(app().textContent, /Italy & France/);
+  assert.match(app().textContent, /France/);
+});
+test('trip view: guide sees add button, html is escaped', async () => {
+  app().querySelector('[data-act="open"]').click(); await tick();
+  assert.match(app().textContent, /Colosseum/);
+  assert.ok(app().querySelector('[data-act="add"][data-kind="stops"]'));
+  app().querySelector('[data-v="restaurants"]').click(); await tick();
+  assert.ok(!app().querySelector('b'), 'user text must not become markup');
+  assert.match(app().textContent, /Trattoria <b>X<\/b>/);
+});
+test('switching language changes UI and direction', async () => {
+  document.querySelector('[data-act="settings"]').click(); await tick();
+  const sel = app().querySelector('[data-set="lang"]');
+  sel.value = 'ru'; sel.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
+  assert.equal(document.documentElement.dir, 'ltr');
+  assert.match(app().textContent, /Настройки|Язык/);
+  const sel2 = app().querySelector('[data-set="lang"]');
+  sel2.value = 'en'; sel2.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
+  assert.match(app().textContent, /Settings|Language/);
+});

@@ -1,0 +1,59 @@
+// AI helper. The key lives only in this device's localStorage and is sent only to the chosen provider.
+export const PROVIDERS = {
+  claude: { label: 'Claude (Anthropic)', model: 'claude-haiku-5-5' },
+  openai: { label: 'OpenAI', model: 'gpt-4o-mini' },
+  gemini: { label: 'Gemini (Google)', model: 'gemini-2.0-flash' },
+};
+const LANG_NAME = { he: 'Hebrew', ru: 'Russian', en: 'English' };
+
+export async function askAI(prompt, lang, key, provider = 'claude') {
+  if (!key) throw new Error('no_key');
+  const system = `You are a concise travel guide assistant. Always answer in ${LANG_NAME[lang] || 'English'}. Keep answers under 150 words unless asked for more.`;
+  const p = PROVIDERS[provider] || PROVIDERS.claude;
+  let res, data;
+  if (provider === 'openai') {
+    res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({ model: p.model, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] }),
+    });
+    data = await res.json();
+    if (!res.ok) throw new Error(data?.error?.message || 'AI error ' + res.status);
+    return data.choices[0].message.content.trim();
+  }
+  if (provider === 'gemini') {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${p.model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+    });
+    data = await res.json();
+    if (!res.ok) throw new Error(data?.error?.message || 'AI error ' + res.status);
+    return data.candidates[0].content.parts.map((x) => x.text).join('').trim();
+  }
+  res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    },
+    body: JSON.stringify({ model: p.model, max_tokens: 600, system, messages: [{ role: 'user', content: prompt }] }),
+  });
+  data = await res.json();
+  if (!res.ok) throw new Error(data?.error?.message || 'AI error ' + res.status);
+  return data.content.map((x) => x.text || '').join('').trim();
+}
+
+// Speak text with a voice matching the language. Returns false if the device has no such voice.
+export function speak(text, ttsLang) {
+  if (!('speechSynthesis' in window)) return false;
+  const base = ttsLang.split('-')[0];
+  const voice = speechSynthesis.getVoices().find((v) => v.lang === ttsLang) ||
+    speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(base));
+  if (!voice) return false;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice; u.lang = voice.lang;
+  speechSynthesis.speak(u);
+  return true;
+}

@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function memberPath(tripId, uid) {
+      return /databases/$(database)/documents/trips/$(tripId)/members/$(uid);
+    }
+    function isMember(tripId) {
+      return signedIn() && exists(memberPath(tripId, request.auth.uid));
+    }
+    function isGuide(tripId) {
+      return isMember(tripId) && get(memberPath(tripId, request.auth.uid)).data.role == 'guide';
+    }
+    function invitePath(code) { return /databases/$(database)/documents/invites/$(code); }
+
+    // A traveler may create their own member doc only by consuming a valid invite
+    // in the same batch (the invite must end up with usedBy == this user).
+    function joinsViaInvite(tripId) {
+      let code = request.resource.data.inviteCode;
+      return code is string
+        && exists(invitePath(code))
+        && get(invitePath(code)).data.tripId == tripId
+        && get(invitePath(code)).data.usedBy == null
+        && get(invitePath(code)).data.expiresAt > request.time
+        && getAfter(invitePath(code)).data.usedBy == request.auth.uid;
+    }
+
+    match /trips/{tripId} {
+      allow read: if isMember(tripId);
+      allow create: if signedIn() && request.resource.data.createdBy == request.auth.uid;
+      allow update, delete: if isGuide(tripId);
+
+      match /members/{uid} {
+        allow read: if isMember(tripId);
+        allow create: if signedIn() && request.auth.uid == uid && request.resource.data.uid == uid && (
+          (request.resource.data.role == 'guide'
+            && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.createdBy == uid)
+          ||
+          (request.resource.data.role == 'traveler' && joinsViaInvite(tripId))
+        );
+        allow update: if isGuide(tripId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']);
+        allow delete: if isGuide(tripId) || (signedIn() && request.auth.uid == uid);
+      }
+
+      match /{coll}/{id} {
+        allow read: if isMember(tripId) && coll in ['stops', 'places', 'contacts'];
+        allow write: if isGuide(tripId) && coll in ['stops', 'places', 'contacts'];
+      }
+    }
+
+    // Lets a user list their own memberships across trips (collection group query).
+    match /{path=**}/members/{mid} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && isGuide(request.resource.data.tripId)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.usedBy == null;
+      allow update: if signedIn()
+        && resource.data.usedBy == null
+        && resource.data.expiresAt > request.time
+        && request.resource.data.usedBy == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy']);
+      allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
+    }
+  }
+}
