@@ -280,29 +280,58 @@ async function geocodeItem(it, lang = 'en') {
   }
   return null;
 }
+// Fields of a saved place that its route stops mirror: editing the place updates the stops at once.
+const MIRROR = ['name', 'address', 'city', 'country', 'phone', 'url', 'photo', 'checkIn', 'checkOut'];
+const GEO_KEYS = ['name', 'address', 'city', 'country'];
+// One-time catch-up per opened trip: route stops created from a place before mirroring existed take the place's current details.
+function syncLinkedOnce() {
+  if (S.syncedTrip === S.tripId || !isGuide() || !S.stops.length || !S.places.length) return;
+  S.syncedTrip = S.tripId;
+  const b = db.batch(); let n = 0;
+  for (const st of S.stops) {
+    const pl = st.placeId && S.places.find((p) => p.id === st.placeId);
+    if (!pl) continue;
+    const diff = {};
+    for (const k of MIRROR) if (pl[k] !== undefined && pl[k] !== (st[k] ?? undefined) && !(k === 'photo' && st.photo)) diff[k] = pl[k];
+    const c = coords(pl);
+    if (c && (Number(st.lat) !== c[0] || Number(st.lon) !== c[1])) { diff.lat = c[0]; diff.lon = c[1]; }
+    if (Object.keys(diff).length) { b.update(db.doc(`trips/${S.tripId}/stops/${st.id}`), diff); n++; }
+  }
+  if (n) b.commit().catch(() => {});
+}
 async function saveItem(kind, id, v) {
   const col = db.collection('trips').doc(S.tripId).collection(kind);
   const data = {};
   for (const [k, val] of Object.entries(v)) data[k] = String(val).trim();
+  const old = id ? listFor(kind).find((x) => x.id === id) : null;
+  let manual = false;
   if (kind === 'stops') {
-    let lat = parseFloat(data.lat), lon = parseFloat(data.lon);
+    const lat = parseFloat(data.lat), lon = parseFloat(data.lon);
     delete data.lat; delete data.lon;
-    if (!isFinite(lat) || !isFinite(lon)) {
-      const g = await geocodeItem(data, S.lang);
-      if (g) { lat = g.lat; lon = g.lon; } else { lat = lon = null; toast(tr('geocode_fail')); }
-    }
-    data.lat = lat == null ? FV.delete() : lat;
-    data.lon = lon == null ? FV.delete() : lon;
+    // coordinates typed by hand (different from the saved ones) win over the address
+    if (isFinite(lat) && isFinite(lon) && (!old || lat !== Number(old.lat) || lon !== Number(old.lon))) { data.lat = lat; data.lon = lon; manual = true; }
     if (!id) data.order = (S.stops.reduce((m, s) => Math.max(m, s.order || 0), 0)) + 1;
   }
-  if (kind === 'places') {
-    if (!id) data.type = TYPE_OF_TAB[S.tab];
-    const g = await geocodeItem(data, S.lang);
-    if (g) { data.lat = g.lat; data.lon = g.lon; }
-  }
+  if (kind === 'places' && !id) data.type = TYPE_OF_TAB[S.tab];
   const ref = col.doc(id || undefined);
-  try { await ref.set(data, { merge: true }); } catch { toast(tr('error')); return; }
-  if ((kind === 'places' || kind === 'stops') && !data.photo) autoPhoto(ref, data);
+  const linked = kind === 'places' && id ? S.stops.filter((x) => x.placeId === id) : [];
+  const batch = db.batch();
+  batch.set(ref, data, { merge: true });
+  const mirror = Object.fromEntries(MIRROR.filter((k) => k in data).map((k) => [k, data[k]]));
+  linked.forEach((x) => batch.update(db.doc(`trips/${S.tripId}/stops/${x.id}`), mirror));
+  try { await batch.commit(); } catch { toast(tr('error')); return; } // text changes show everywhere at once (local snapshot)
+  if (!data.photo && !(old && old.photo)) autoPhoto(ref, { ...old, ...data });
+  // The position follows the address in the background (also when the address was edited).
+  const moved = !old || GEO_KEYS.some((k) => (old[k] || '') !== (data[k] || ''));
+  if ((kind === 'stops' || kind === 'places') && !manual && (moved || !coords(old))) {
+    geocodeItem({ ...old, ...data }, S.lang).then(async (g) => {
+      if (!g) { if (kind === 'stops') toast(tr('geocode_fail')); return; }
+      const b2 = db.batch();
+      b2.update(ref, { lat: g.lat, lon: g.lon });
+      linked.forEach((x) => b2.update(db.doc(`trips/${S.tripId}/stops/${x.id}`), { lat: g.lat, lon: g.lon }));
+      await b2.commit();
+    }).catch(() => {});
+  }
 }
 // Best-effort photo (own website, then Wikipedia/Commons). Runs in the background, never blocks saving.
 function autoPhoto(ref, d) {
@@ -409,7 +438,7 @@ async function addToRoute(id) {
     { k: 'notes', label: tr('notes'), type: 'textarea' },
   ], { notes: p.notes });
   if (!v) return;
-  await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date: v.date, time: v.time, notes: v.notes, lat: '', lon: '', placeId: p.id });
+  await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date: v.date, time: v.time, notes: v.notes, lat: coords(p) ? coords(p)[0] : '', lon: coords(p) ? coords(p)[1] : '', placeId: p.id });
 }
 async function askTripAI() {
   const v = await openForm(tr('ask_ai'), [{ k: 'q', label: tr('ai_prompt'), type: 'textarea', required: true }]);
@@ -808,6 +837,7 @@ function draw() {
   const app = $('#app');
   const v = S.view;
   app.innerHTML = v === 'login' ? viewLogin() : v === 'home' ? viewHome() : v === 'trip' ? viewTrip() : v === 'settings' ? viewSettings() : `<p class="muted" style="text-align:center;margin-top:40vh">${tr('loading')}</p>`;
+  if (v === 'trip') syncLinkedOnce();
   if (v === 'trip' && S.tab === 'route') initMap();
   paintSpeaking();
   if (v === 'home') loadCovers();
