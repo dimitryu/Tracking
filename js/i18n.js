@@ -1,4 +1,10 @@
 const en = {
+  details: 'Details', listen: 'Listen', add_to_route: 'Add to route', in_route: 'In route', date: 'Date', time: 'Time',
+  start_date: 'Start date', end_date: 'End date', day_n: 'Day', unscheduled: 'Not scheduled', start_trip: 'Start trip',
+  finish_trip: 'Finish trip', reopen_trip: 'Reopen', status_planned: 'Planned', status_active: 'In progress', status_finished: 'Finished',
+  flights: 'Flights', add_flight: 'Add flight', direction: 'Type', outbound: 'Outbound', return: 'Return', other: 'Other',
+  airline: 'Airline', flight_no: 'Flight number', from: 'From', to: 'To', departs: 'Departs', arrives: 'Arrives', booking_code: 'Booking code',
+  confirm_start: 'Start the trip now?', confirm_finish: 'Finish the trip?', trip_started: 'Trip started', trip_finished: 'Trip finished',
   countries: 'Countries', add_country: 'Add country (e.g. Italy)', country: 'Country', trip_created: 'Trip created',
   you_are_guide: 'You are the guide of this trip', remove: 'Remove', share: 'Share',
   app_name: 'Trips', sign_in_google: 'Sign in with Google', sign_out: 'Sign out',
@@ -23,6 +29,12 @@ const en = {
   stop_n: 'Stop', close: 'Close', ok: 'OK'
 };
 const he = {
+  details: 'פרטים', listen: 'האזנה', add_to_route: 'הוסף למסלול', in_route: 'במסלול', date: 'תאריך', time: 'שעה',
+  start_date: 'תאריך התחלה', end_date: 'תאריך סיום', day_n: 'יום', unscheduled: 'ללא תאריך', start_trip: 'התחל טיול',
+  finish_trip: 'סיים טיול', reopen_trip: 'פתח מחדש', status_planned: 'מתוכנן', status_active: 'בעיצומו', status_finished: 'הסתיים',
+  flights: 'טיסות', add_flight: 'הוסף טיסה', direction: 'סוג', outbound: 'הלוך', return: 'חזור', other: 'אחר',
+  airline: 'חברת תעופה', flight_no: 'מספר טיסה', from: 'מוצא', to: 'יעד', departs: 'המראה', arrives: 'נחיתה', booking_code: 'קוד הזמנה',
+  confirm_start: 'להתחיל את הטיול עכשיו?', confirm_finish: 'לסיים את הטיול?', trip_started: 'הטיול התחיל', trip_finished: 'הטיול הסתיים',
   countries: 'מדינות', add_country: 'הוסף מדינה (למשל איטליה)', country: 'מדינה', trip_created: 'הטיול נוצר',
   you_are_guide: 'אתה המדריך של הטיול הזה', remove: 'הסר', share: 'שתף',
   app_name: 'טיולים', sign_in_google: 'כניסה עם Google', sign_out: 'יציאה',
@@ -47,6 +59,12 @@ const he = {
   stop_n: 'תחנה', close: 'סגור', ok: 'אישור'
 };
 const ru = {
+  details: 'Подробности', listen: 'Слушать', add_to_route: 'Добавить в маршрут', in_route: 'В маршруте', date: 'Дата', time: 'Время',
+  start_date: 'Дата начала', end_date: 'Дата окончания', day_n: 'День', unscheduled: 'Без даты', start_trip: 'Начать поездку',
+  finish_trip: 'Завершить поездку', reopen_trip: 'Открыть снова', status_planned: 'Запланирована', status_active: 'В процессе', status_finished: 'Завершена',
+  flights: 'Рейсы', add_flight: 'Добавить рейс', direction: 'Тип', outbound: 'Туда', return: 'Обратно', other: 'Другое',
+  airline: 'Авиакомпания', flight_no: 'Номер рейса', from: 'Откуда', to: 'Куда', departs: 'Вылет', arrives: 'Прилёт', booking_code: 'Код бронирования',
+  confirm_start: 'Начать поездку сейчас?', confirm_finish: 'Завершить поездку?', trip_started: 'Поездка началась', trip_finished: 'Поездка завершена',
   countries: 'Страны', add_country: 'Добавить страну (например Италия)', country: 'Страна', trip_created: 'Поездка создана',
   you_are_guide: 'Вы гид этой поездки', remove: 'Убрать', share: 'Поделиться',
   app_name: 'Поездки', sign_in_google: 'Войти через Google', sign_out: 'Выйти',

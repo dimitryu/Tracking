@@ -89,3 +89,14 @@ test('user lists own memberships via collection group, not others', async () => 
   await assertSucceeds(getDocs(query(collectionGroup(d, 'members'), where('uid', '==', 'tr1'))));
   await assertFails(getDocs(query(collectionGroup(d, 'members'), where('uid', '==', 'g1'))));
 });
+
+test('flights: members read, only guide writes', async () => {
+  await assertSucceeds(setDoc(doc(as('g1'), 'trips/t1/flights/f1'), { number: 'LY1', direction: 'outbound' }));
+  await assertSucceeds(getDoc(doc(as('tr1'), 'trips/t1/flights/f1')));
+  await assertFails(setDoc(doc(as('tr1'), 'trips/t1/flights/f2'), { number: 'X' }));
+  await assertFails(getDoc(doc(as('stranger'), 'trips/t1/flights/f1')));
+});
+test('guide can start/finish trip (status) and set dates; traveler cannot', async () => {
+  await assertSucceeds(updateDoc(doc(as('g1'), 'trips/t1'), { status: 'active', startDate: '2026-07-01', endDate: '2026-07-10' }));
+  await assertFails(updateDoc(doc(as('tr1'), 'trips/t1'), { status: 'finished' }));
+});

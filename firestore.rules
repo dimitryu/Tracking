@@ -45,8 +45,8 @@ service cloud.firestore {
       }
 
       match /{coll}/{id} {
-        allow read: if isMember(tripId) && coll in ['stops', 'places', 'contacts'];
-        allow write: if isGuide(tripId) && coll in ['stops', 'places', 'contacts'];
+        allow read: if isMember(tripId) && coll in ['stops', 'places', 'contacts', 'flights'];
+        allow write: if isGuide(tripId) && coll in ['stops', 'places', 'contacts', 'flights'];
       }
     }
 

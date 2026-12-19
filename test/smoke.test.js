@@ -13,13 +13,14 @@ for (const k of ['window', 'document', 'localStorage', 'sessionStorage', 'locati
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
 window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 
-const trip = { name: 'Italy & France', countries: ['Italy', 'France'] };
+const trip = { name: 'Italy & France', countries: ['Italy', 'France'], startDate: '2026-07-01', endDate: '2026-07-10', status: 'planned' };
 const snapOf = (docs) => ({ docs });
 const colData = {
   members: [{ id: 'u1', data: () => ({ uid: 'u1', role: 'guide', name: 'Dima' }) }],
-  stops: [{ id: 's1', data: () => ({ name: 'Colosseum', address: 'Rome', country: 'Italy', lat: 41.89, lon: 12.49, order: 1 }) }],
+  stops: [{ id: 's1', data: () => ({ name: 'Colosseum', address: 'Rome', country: 'Italy', lat: 41.89, lon: 12.49, order: 1, date: '2026-07-02', time: '09:00' }) }, { id: 's0', data: () => ({ name: 'Airport', order: 2 }) }],
   places: [{ id: 'p1', data: () => ({ name: 'Trattoria <b>X</b>', type: 'restaurant' }) }],
   contacts: [],
+  flights: [{ id: 'f1', data: () => ({ from: 'TLV', to: 'FCO', direction: 'outbound', number: 'LY381', departAt: '2026-07-01T06:00' }) }],
 };
 const ref = (name) => ({
   get: async () => ({ exists: true, data: () => trip }),
@@ -60,6 +61,24 @@ test('trip view: guide sees add button, html is escaped', async () => {
   app().querySelector('[data-v="restaurants"]').click(); await tick();
   assert.ok(!app().querySelector('b'), 'user text must not become markup');
   assert.match(app().textContent, /Trattoria <b>X<\/b>/);
+});
+test('route is grouped by day with day numbers and unscheduled group', async () => {
+  app().querySelector('[data-v="route"]').click(); await tick();
+  assert.match(app().textContent, /יום 2/);
+  assert.match(app().textContent, /ללא תאריך/);
+  assert.match(app().textContent, /09:00/);
+});
+test('place cards have details/listen icons and add-to-route (guide)', async () => {
+  app().querySelector('[data-v="restaurants"]').click(); await tick();
+  assert.ok(app().querySelector('[data-act="explain"][data-kind="places"]'));
+  assert.ok(app().querySelector('[data-act="listen"][data-kind="places"]'));
+  assert.ok(app().querySelector('[data-act="toRoute"]'));
+});
+test('flights tab shows flight card; guide sees start-trip button', async () => {
+  assert.ok(app().querySelector('[data-act="startTrip"]'));
+  app().querySelector('[data-v="flights"]').click(); await tick();
+  assert.match(app().textContent, /TLV → FCO/);
+  assert.match(app().textContent, /LY381/);
 });
 test('switching language changes UI and direction', async () => {
   document.querySelector('[data-act="settings"]').click(); await tick();

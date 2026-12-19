@@ -29,3 +29,26 @@ export function parseJoinCode(input) {
 }
 
 export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
+
+// Route ordering: by date, then time, then manual order. Undated stops go last.
+export function sortStops(stops) {
+  return [...stops].sort((a, b) =>
+    (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99') ||
+    (a.time || '99:99').localeCompare(b.time || '99:99') ||
+    (a.order || 0) - (b.order || 0));
+}
+export function groupByDay(stops) {
+  const out = [];
+  for (const s of sortStops(stops)) {
+    const date = s.date || null;
+    let g = out[out.length - 1];
+    if (!g || g.date !== date) { g = { date, items: [] }; out.push(g); }
+    g.items.push(s);
+  }
+  return out;
+}
+export function dayNumber(start, date) {
+  if (!start || !date) return null;
+  const n = Math.round((Date.parse(date) - Date.parse(start)) / 86400000) + 1;
+  return n >= 1 ? n : null;
+}

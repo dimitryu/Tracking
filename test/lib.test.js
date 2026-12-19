@@ -45,3 +45,25 @@ test('parseJoinCode: from link or raw, normalised', () => {
   assert.equal(parseJoinCode('https://dimitryu.github.io/Tracking/?join=abcd2345'), 'ABCD2345');
   assert.equal(parseJoinCode('  '), null);
 });
+
+import { sortStops, groupByDay, dayNumber } from '../js/lib.js';
+test('sortStops: by date, then time, then order; undated last', () => {
+  const s = [
+    { id: 'a', date: '2026-07-02', time: '09:00', order: 1 },
+    { id: 'b', order: 2 },
+    { id: 'c', date: '2026-07-01', time: '15:00', order: 3 },
+    { id: 'd', date: '2026-07-01', time: '09:30', order: 4 },
+    { id: 'e', date: '2026-07-01', order: 5 },
+  ];
+  assert.deepEqual(sortStops(s).map((x) => x.id), ['d', 'c', 'e', 'a', 'b']);
+});
+test('groupByDay: groups consecutive dates, undated group has null date', () => {
+  const g = groupByDay([{ id: 1, date: '2026-07-01' }, { id: 2, date: '2026-07-01' }, { id: 3 }]);
+  assert.deepEqual(g.map((x) => [x.date, x.items.length]), [['2026-07-01', 2], [null, 1]]);
+});
+test('dayNumber: 1-based from trip start, null when unknown or before start', () => {
+  assert.equal(dayNumber('2026-07-01', '2026-07-01'), 1);
+  assert.equal(dayNumber('2026-07-01', '2026-07-04'), 4);
+  assert.equal(dayNumber('2026-07-01', '2026-06-30'), null);
+  assert.equal(dayNumber(null, '2026-07-04'), null);
+});

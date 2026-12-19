@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber } from './lib.js';
 import { geocode } from './geo.js';
 import { askAI, speak, PROVIDERS } from './ai.js';
 
@@ -10,13 +10,14 @@ const TS = firebase.firestore.Timestamp;
 
 const S = {
   user: null, lang: localStorage.getItem('lang') || 'he', view: 'loading', prev: 'home',
-  trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [],
+  trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [], flights: [],
   tab: 'route', unsubs: [], homeUnsub: null, map: null,
 };
 const tr = (k) => t(S.lang, k);
 const uid = () => S.user.uid;
 const myRole = () => (S.members.find((m) => m.uid === uid()) || {}).role;
 const isGuide = () => myRole() === 'guide';
+const sortedStops = () => sortStops(S.stops);
 const parseCountries = (s) => String(s || '').split(/[,،;]/).map((x) => x.trim()).filter(Boolean);
 
 function applyLang() {
@@ -41,7 +42,7 @@ function openForm(title, fields, values = {}) {
       let el;
       if (f.type === 'textarea') el = `<textarea name="${f.k}">${v}</textarea>`;
       else if (f.type === 'select') el = `<select name="${f.k}">${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${values[f.k] === val ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
-      else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} autocomplete="off">`;
+      else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
     }).join('');
     d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
@@ -107,12 +108,13 @@ function openTrip(id) {
     listen(tripRef.collection('stops').orderBy('order'), 'stops'),
     listen(tripRef.collection('places'), 'places'),
     listen(tripRef.collection('contacts'), 'contacts'),
+    listen(tripRef.collection('flights'), 'flights'),
   ];
   render();
 }
 function leaveTrip() {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
-  S.tripId = null; S.trip = null; S.members = []; S.stops = []; S.places = []; S.contacts = [];
+  S.tripId = null; S.trip = null; S.members = []; S.stops = []; S.places = []; S.contacts = []; S.flights = [];
 }
 function goHome() { leaveTrip(); S.view = 'home'; render(); }
 
@@ -120,11 +122,14 @@ async function createTrip() {
   const v = await openForm(tr('new_trip'), [
     { k: 'name', label: tr('trip_name'), required: true },
     { k: 'countries', label: tr('countries') + ' - ' + tr('add_country') },
+    { k: 'startDate', label: tr('start_date'), type: 'date' },
+    { k: 'endDate', label: tr('end_date'), type: 'date' },
   ]);
   if (!v) return;
+  if (v.startDate && v.endDate && v.endDate < v.startDate) { toast(tr('end_date') + ' < ' + tr('start_date')); return; }
   const ref = db.collection('trips').doc();
   const b = db.batch();
-  b.set(ref, { name: v.name.trim(), countries: parseCountries(v.countries), createdBy: uid(), createdAt: FV.serverTimestamp() });
+  b.set(ref, { name: v.name.trim(), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '', status: 'planned', createdBy: uid(), createdAt: FV.serverTimestamp() });
   b.set(ref.collection('members').doc(uid()), { uid: uid(), role: 'guide', name: S.user.displayName || S.user.email || '', joinedAt: FV.serverTimestamp() });
   try { await b.commit(); toast(tr('trip_created')); openTrip(ref.id); } catch { toast(tr('error')); }
 }
@@ -132,9 +137,18 @@ async function editTrip() {
   const v = await openForm(tr('edit'), [
     { k: 'name', label: tr('trip_name'), required: true },
     { k: 'countries', label: tr('countries') + ' - ' + tr('add_country') },
-  ], { name: S.trip.name, countries: (S.trip.countries || []).join(', ') });
+    { k: 'startDate', label: tr('start_date'), type: 'date' },
+    { k: 'endDate', label: tr('end_date'), type: 'date' },
+  ], { name: S.trip.name, countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate });
   if (!v) return;
-  try { await db.collection('trips').doc(S.tripId).update({ name: v.name.trim(), countries: parseCountries(v.countries) }); } catch { toast(tr('error')); }
+  if (v.startDate && v.endDate && v.endDate < v.startDate) { toast(tr('end_date') + ' < ' + tr('start_date')); return; }
+  try { await db.collection('trips').doc(S.tripId).update({ name: v.name.trim(), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '' }); } catch { toast(tr('error')); }
+}
+
+async function setStatus(status, msgKey) {
+  if (msgKey && !confirm(tr(msgKey))) return;
+  try { await db.collection('trips').doc(S.tripId).update({ status }); toast(tr(status === 'active' ? 'trip_started' : status === 'finished' ? 'trip_finished' : 'status_planned')); }
+  catch { toast(tr('error')); }
 }
 
 /* ---------- invites ---------- */
@@ -189,7 +203,12 @@ async function removeMember(memberUid) {
 const TYPE_OF_TAB = { restaurants: 'restaurant', attractions: 'attraction', hotels: 'hotel' };
 const fieldsFor = (kind) => {
   const f = (k, label, extra = {}) => ({ k, label: tr(label), ...extra });
-  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('address', 'address'), f('country', 'country'), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'flights') return [
+    f('direction', 'direction', { type: 'select', options: [['outbound', tr('outbound')], ['return', tr('return')], ['other', tr('other')]] }),
+    f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from'), f('to', 'to'),
+    f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
+    f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('address', 'address'), f('country', 'country'), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('notes', 'notes', { type: 'textarea' })];
   if (kind === 'places') return [f('name', 'stop_name', { required: true }), f('address', 'address'), f('country', 'country'), f('phone', 'phone', { type: 'tel' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phone', { type: 'tel' }), f('notes', 'notes', { type: 'textarea' })];
 };
@@ -211,7 +230,7 @@ async function saveItem(kind, id, v) {
   if (kind === 'places' && !id) data.type = TYPE_OF_TAB[S.tab];
   try { await col.doc(id || undefined).set(data, { merge: true }); } catch { toast(tr('error')); }
 }
-const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : S.places);
+const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
 async function addItem(kind) {
   const v = await openForm(tr('add'), fieldsFor(kind));
   if (v) saveItem(kind, null, v);
@@ -226,9 +245,11 @@ async function delItem(kind, id) {
   try { await db.doc(`trips/${S.tripId}/${kind}/${id}`).delete(); } catch { toast(tr('error')); }
 }
 async function moveStop(id, dir) {
-  const i = S.stops.findIndex((s) => s.id === id), j = i + dir;
-  if (j < 0 || j >= S.stops.length) return;
-  const a = S.stops[i], b = S.stops[j];
+  const list = sortedStops();
+  const i = list.findIndex((s) => s.id === id), j = i + dir;
+  if (j < 0 || j >= list.length) return;
+  const a = list[i], b = list[j];
+  if ((a.date || '') !== (b.date || '') || (a.time || '') !== (b.time || '')) { toast(tr('date') + ' / ' + tr('time')); return; }
   const batch = db.batch();
   const ref = (x) => db.doc(`trips/${S.tripId}/stops/${x.id}`);
   batch.update(ref(a), { order: b.order }); batch.update(ref(b), { order: a.order });
@@ -244,11 +265,44 @@ async function runAI(prompt, title, speakable = true) {
   try { const a = await askAI(prompt, S.lang, aiKey(), aiProvider()); showText(title, a, speakable); }
   catch (e) { toast(tr('error') + ': ' + e.message); }
 }
-function explain(kind, id) {
+// Place details written by the AI, cached per language on this device (saves cost and works offline).
+async function placeDetails(it) {
+  const cacheKey = `ai.cache.${S.lang}.${it.name}|${it.address || ''}`;
+  const hit = localStorage.getItem(cacheKey);
+  if (hit) return hit;
+  if (!aiKey()) { toast(tr('ai_need_key')); return null; }
+  toast(tr('loading'));
+  try {
+    const where = [it.address, it.country].filter(Boolean).join(', ');
+    const a = await askAI(`Explain for travelers: "${it.name}"${where ? ' (' + where + ')' : ''}. Trip: ${S.trip.name}${(S.trip.countries || []).length ? ' in ' + S.trip.countries.join(', ') : ''}. Give what it is, why it is worth visiting, and one practical tip.`, S.lang, aiKey(), aiProvider());
+    try { localStorage.setItem(cacheKey, a); } catch {}
+    return a;
+  } catch (e) { toast(tr('error') + ': ' + e.message); return null; }
+}
+async function explain(kind, id) {
   const it = listFor(kind).find((x) => x.id === id);
   if (!it) return;
-  const where = [it.address, it.country].filter(Boolean).join(', ');
-  runAI(`Explain for travelers: "${it.name}"${where ? ' (' + where + ')' : ''}. Trip: ${S.trip.name}${(S.trip.countries || []).length ? ' in ' + S.trip.countries.join(', ') : ''}. Give what it is, why it is worth visiting, and one practical tip.`, it.name);
+  const a = await placeDetails(it);
+  if (a) showText(it.name, a, true);
+}
+async function listen(kind, id) {
+  const it = listFor(kind).find((x) => x.id === id);
+  if (!it) return;
+  if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('')); // unlock audio inside the tap (iOS)
+  const a = await placeDetails(it);
+  if (!a) return;
+  if (!speak(a, ttsLang(S.lang))) { toast(tr('no_voice')); showText(it.name, a, false); }
+}
+async function addToRoute(id) {
+  const p = S.places.find((x) => x.id === id);
+  if (!p) return;
+  const v = await openForm(tr('add_to_route') + ': ' + p.name, [
+    { k: 'date', label: tr('date'), type: 'date', min: S.trip.startDate, max: S.trip.endDate },
+    { k: 'time', label: tr('time'), type: 'time' },
+    { k: 'notes', label: tr('notes'), type: 'textarea' },
+  ], { notes: p.notes });
+  if (!v) return;
+  await saveItem('stops', null, { name: p.name, address: p.address || '', country: p.country || '', date: v.date, time: v.time, notes: v.notes, lat: '', lon: '', placeId: p.id });
 }
 async function askTripAI() {
   const v = await openForm(tr('ask_ai'), [{ k: 'q', label: tr('ai_prompt'), type: 'textarea', required: true }]);
@@ -259,12 +313,22 @@ async function askTripAI() {
 function briefing() {
   const parts = [`${tr('day_brief')}: ${S.trip.name}.`];
   if ((S.trip.countries || []).length) parts.push(`${tr('countries')}: ${S.trip.countries.join(', ')}.`);
-  S.stops.forEach((s, i) => parts.push(`${tr('stop_n')} ${i + 1}: ${s.name}. ${[s.address, s.notes].filter(Boolean).join('. ')}`));
+  let n = 0;
+  groupByDay(S.stops).forEach((g) => {
+    if (g.date) parts.push(`${dayLabel(g.date)}.`);
+    g.items.forEach((s) => parts.push(`${tr('stop_n')} ${++n}: ${s.name}. ${[s.time, s.address, s.notes].filter(Boolean).join('. ')}`));
+  });
   const text = parts.join('\n');
   if (!speak(text, ttsLang(S.lang))) { toast(tr('no_voice')); showText(tr('briefing'), text, false); }
 }
 
 /* ---------- views ---------- */
+const fmtDate = (d, opts) => (d ? new Intl.DateTimeFormat(ttsLang(S.lang), opts || { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00')) : '');
+const fmtDateTime = (v) => (v ? new Intl.DateTimeFormat(ttsLang(S.lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(v)) : '');
+function dayLabel(date) {
+  const n = dayNumber(S.trip?.startDate, date);
+  return (n ? `${tr('day_n')} ${n} · ` : '') + fmtDate(date);
+}
 const header = (title, back) => `<header class="top">${back ? `<button class="icon-btn" data-act="${back}" aria-label="${tr('back')}">${S.lang === 'he' ? '→' : '←'}</button>` : ''}<h1>${esc(title)}</h1><button class="icon-btn" data-act="settings" aria-label="${tr('settings')}">⚙</button></header>`;
 const banner = () => (navigator.onLine ? '' : `<div class="banner">${tr('offline')}</div>`);
 const chips = (arr) => (arr || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('');
@@ -276,31 +340,48 @@ function viewHome() {
   const trips = S.trips.length ? S.trips.map((x) => `<div class="card" data-act="open" data-id="${x.id}" style="cursor:pointer"><h3>${esc(x.name)}</h3><div>${chips(x.countries)}<span class="chip">${tr(x.role)}</span></div></div>`).join('') : `<p class="muted">${tr('no_trips')}</p>`;
   return header(tr('my_trips')) + banner() + trips + `<div class="row grow" style="margin-top:14px"><button class="btn" data-act="newTrip">+ ${tr('new_trip')}</button><button class="btn sec" data-act="joinForm">${tr('join_with_code')}</button></div>`;
 }
-const TABS = ['route', 'restaurants', 'attractions', 'hotels', 'contacts', 'members'];
+const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'members'];
 function itemCard(kind, it, idx) {
   const g = isGuide();
   const href = (isFinite(it.lat) && isFinite(it.lon))
     ? `https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lon}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([it.name, it.address, it.country].filter(Boolean).join(' '))}`;
   const btn = (act, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="${kind}" data-id="${it.id}">${label}</button>`;
-  return `<div class="card"><h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}</h3>
+  return `<div class="card"><h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}</h3>
     ${it.address ? `<div class="muted">${esc(it.address)}${it.country ? ', ' + esc(it.country) : ''}</div>` : ''}
     ${it.phone ? `<div class="muted" dir="ltr">${esc(it.phone)}</div>` : ''}
     ${it.notes ? `<div style="margin-top:6px;white-space:pre-wrap">${esc(it.notes)}</div>` : ''}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
       ${it.phone ? `<a class="btn sm sec" href="tel:${esc(it.phone)}">${tr('call')}</a>` : ''}
-      ${kind !== 'contacts' ? btn('explain', '✨ ' + tr('explain'), 'sec') : ''}
+      ${kind === 'stops' || kind === 'places' ? btn('explain', '✨', 'sec').replace('<button', `<button title="${tr('details')}" aria-label="${tr('details')}"`) + btn('listen', '🔊', 'sec').replace('<button', `<button title="${tr('listen')}" aria-label="${tr('listen')}"`) : ''}
+      ${g && kind === 'places' ? (S.stops.some((s) => s.placeId === it.id) ? `<span class="chip">✓ ${tr('in_route')}</span>` : `<button class="btn sm" data-act="toRoute" data-id="${it.id}">＋ ${tr('add_to_route')}</button>`) : ''}
       ${g ? btn('edit', tr('edit'), 'sec') + btn('del', tr('delete'), 'danger') : ''}
       ${g && kind === 'stops' ? btn('up', '↑', 'sec') + btn('down', '↓', 'sec') : ''}
     </div></div>`;
+}
+function flightCard(f) {
+  const g = isGuide();
+  const btn = (act, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="flights" data-id="${f.id}">${label}</button>`;
+  return `<div class="card"><h3>✈️ ${esc(f.from)} → ${esc(f.to)} <span class="chip">${tr(f.direction || 'other')}</span></h3>
+    <div class="muted">${esc([f.airline, f.number].filter(Boolean).join(' '))}</div>
+    <div dir="ltr" style="text-align:start">${esc(fmtDateTime(f.departAt))}${f.arriveAt ? ' → ' + esc(fmtDateTime(f.arriveAt)) : ''}</div>
+    ${f.code ? `<div class="muted">${tr('booking_code')}: <b dir="ltr">${esc(f.code)}</b></div>` : ''}
+    ${f.notes ? `<div style="white-space:pre-wrap">${esc(f.notes)}</div>` : ''}
+    ${g ? `<div class="row" style="margin-top:10px">${btn('edit', tr('edit'), 'sec')}${btn('del', tr('delete'), 'danger')}</div>` : ''}</div>`;
 }
 function tabContent() {
   const g = isGuide();
   const add = (kind) => (g ? `<button class="btn" data-act="add" data-kind="${kind}">+ ${tr(kind === 'stops' ? 'add_stop' : 'add')}</button>` : `<p class="muted">${tr('readonly')}</p>`);
   if (S.tab === 'route') {
-    const body = S.stops.length ? S.stops.map((s, i) => itemCard('stops', s, i)).join('') : `<p class="muted">${tr('empty')}</p>`;
+    let n = -1;
+    const body = S.stops.length ? groupByDay(S.stops).map((grp) =>
+      `<h4 style="margin:16px 0 0;color:var(--brand)">${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')}</h4>` + grp.items.map((s) => itemCard('stops', s, ++n)).join('')).join('') : `<p class="muted">${tr('empty')}</p>`;
     return `<div id="map"></div>${body}${add('stops')}`;
+  }
+  if (S.tab === 'flights') {
+    const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
+    return (fl.length ? fl.map(flightCard).join('') : `<p class="muted">${tr('empty')}</p>`) + (g ? `<button class="btn" data-act="add" data-kind="flights">+ ${tr('add_flight')}</button>` : `<p class="muted">${tr('readonly')}</p>`);
   }
   if (TYPE_OF_TAB[S.tab]) {
     const items = S.places.filter((p) => p.type === TYPE_OF_TAB[S.tab]);
@@ -316,8 +397,9 @@ function tabContent() {
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
   return header(S.trip.name, 'home') + banner() +
-    `<div>${chips(S.trip.countries)}<span class="chip">${tr(myRole() || 'traveler')}</span></div>
-    <div class="row" style="margin:8px 0"><button class="btn sm" data-act="briefing">🔊 ${tr('briefing')}</button><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>` : ''}</div>
+    `<div>${chips(S.trip.countries)}<span class="chip">${tr(myRole() || 'traveler')}</span><span class="chip">${tr('status_' + (S.trip.status || 'planned'))}</span></div>
+    ${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate, { day: 'numeric', month: 'long', year: 'numeric' }))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate, { day: 'numeric', month: 'long', year: 'numeric' })) : ''}</div>` : ''}
+    <div class="row" style="margin:8px 0"><button class="btn sm" data-act="briefing">🔊 ${tr('briefing')}</button><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>${(S.trip.status || 'planned') === 'planned' ? `<button class="btn sm" data-act="startTrip">▶ ${tr('start_trip')}</button>` : S.trip.status === 'active' ? `<button class="btn sm danger" data-act="finishTrip">⏹ ${tr('finish_trip')}</button>` : `<button class="btn sm sec" data-act="reopenTrip">${tr('reopen_trip')}</button>`}` : ''}</div>
     <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}">${tr(x)}</button>`).join('')}</div>` + tabContent();
 }
 function viewSettings() {
@@ -332,12 +414,13 @@ function initMap() {
   const el = $('#map');
   if (S.map) { S.map.remove(); S.map = null; }
   if (!el || typeof L === 'undefined') return;
-  const pts = S.stops.filter((s) => isFinite(s.lat) && isFinite(s.lon));
+  const all = sortedStops();
+  const pts = all.filter((s) => isFinite(s.lat) && isFinite(s.lon));
   if (!pts.length) { el.style.display = 'none'; return; }
   S.map = L.map(el, { scrollWheelZoom: false });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(S.map);
   const ll = pts.map((s) => [s.lat, s.lon]);
-  pts.forEach((s) => L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: `<span class="num">${S.stops.indexOf(s) + 1}</span>`, iconSize: [26, 26] }) }).addTo(S.map).bindPopup(esc(s.name)));
+  pts.forEach((s) => L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: `<span class="num">${all.indexOf(s) + 1}</span>`, iconSize: [26, 26] }) }).addTo(S.map).bindPopup(esc(s.name)));
   if (ll.length > 1) L.polyline(ll, { color: '#0e7c86', weight: 3, dashArray: '6 6' }).addTo(S.map);
   S.map.fitBounds(ll, { padding: [30, 30], maxZoom: 14 });
 }
@@ -367,7 +450,8 @@ document.addEventListener('click', (e) => {
     tab: () => { S.tab = v; render(); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     up: () => moveStop(id, -1), down: () => moveStop(id, 1),
-    explain: () => explain(kind, id),
+    explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
+    startTrip: () => setStatus('active', 'confirm_start'), finishTrip: () => setStatus('finished', 'confirm_finish'), reopenTrip: () => setStatus('planned'),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
   }[act];

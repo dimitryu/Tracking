@@ -1,4 +1,4 @@
-const CACHE = 'trips-v1';
+const CACHE = 'trips-v2';
 const SHELL = ['./', 'index.html', 'manifest.json', 'js/app.js', 'js/lib.js', 'js/i18n.js', 'js/geo.js', 'js/ai.js', 'js/firebase-config.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 // Live data / auth / AI calls must never be served from this cache.
 const BYPASS = /(firestore\.googleapis\.com|identitytoolkit|securetoken|googleapis\.com\/identitytoolkit|nominatim|api\.anthropic\.com|api\.openai\.com|generativelanguage|accounts\.google\.com|firebaseapp\.com\/__\/auth)/;
