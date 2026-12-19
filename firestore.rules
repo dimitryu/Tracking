@@ -44,6 +44,21 @@ service cloud.firestore {
         allow delete: if isGuide(tripId) || (signedIn() && request.auth.uid == uid);
       }
 
+      // Documents (tickets, vouchers): visible only to the uploader and guides.
+      match /docs/{id} {
+        allow read: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
+        allow create: if isMember(tripId) && request.resource.data.ownerUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
+      }
+      match /docfiles/{id} {
+        allow read: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
+        allow create: if isMember(tripId) && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
+        allow update: if false;
+        allow delete: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
+      }
+
       match /{coll}/{id} {
         allow read: if isMember(tripId) && coll in ['stops', 'places', 'contacts', 'flights'];
         allow write: if isGuide(tripId) && coll in ['stops', 'places', 'contacts', 'flights'];

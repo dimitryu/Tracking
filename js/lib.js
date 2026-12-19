@@ -52,3 +52,25 @@ export function dayNumber(start, date) {
   const n = Math.round((Date.parse(date) - Date.parse(start)) / 86400000) + 1;
   return n >= 1 ? n : null;
 }
+
+// Only plain web links are ever rendered as <a href>. Returns a normalised URL or null.
+export function safeUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return null;
+  let candidate;
+  if (/^https?:\/\//i.test(s)) candidate = s;
+  else if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return null;
+  else candidate = 'https://' + s;
+  try { const x = new URL(candidate); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; }
+}
+// Photo search guard: a found page/file title must share a significant word with the place name.
+export function matchesTitle(name, title) {
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const tok = (s) => norm(s).match(/[\p{L}\p{N}]{4,}/gu) || [];
+  const t = new Set(tok(title));
+  return tok(name).some((w) => t.has(w));
+}
+export const canViewDoc = (doc, uid, role) => role === 'guide' || doc.ownerUid === uid;
+export const docsFor = (docs, attachedTo) => docs.filter((d) => d.attachedTo === attachedTo);
+export function formatSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B'; }
+export const MAX_FILE_BYTES = 700 * 1024;

@@ -1,5 +1,7 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { APP_VERSION } from './version.js';
+import { findPhoto } from './photo.js';
 import { geocode } from './geo.js';
 import { askAI, speak, PROVIDERS } from './ai.js';
 
@@ -10,7 +12,7 @@ const TS = firebase.firestore.Timestamp;
 
 const S = {
   user: null, lang: localStorage.getItem('lang') || 'he', view: 'loading', prev: 'home',
-  trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [], flights: [],
+  trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [], flights: [], docs: [], docsUnsub: null, docsRole: null,
   tab: 'route', unsubs: [], homeUnsub: null, map: null,
 };
 const tr = (k) => t(S.lang, k);
@@ -93,7 +95,9 @@ function startHome() {
       const ts = await ref.get().catch(() => null);
       return ts && ts.exists ? { id: ref.id, role: d.data().role, ...ts.data() } : null;
     }));
-    S.trips = list.filter(Boolean);
+    const byId = new Map();
+    list.filter(Boolean).forEach((x) => byId.set(x.id, x));
+    S.trips = [...byId.values()].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
     render();
   }, (e) => { console.error(e); toast(tr('error')); });
 }
@@ -104,7 +108,7 @@ function openTrip(id) {
   const listen = (q, key) => q.onSnapshot((s) => { S[key] = s.docs.map((d) => ({ id: d.id, ...d.data() })); render(); }, () => {});
   S.unsubs = [
     tripRef.onSnapshot((s) => { if (!s.exists) { goHome(); return; } S.trip = { id, ...s.data() }; render(); }, () => goHome()),
-    listen(tripRef.collection('members'), 'members'),
+    tripRef.collection('members').onSnapshot((sn) => { S.members = sn.docs.map((d) => ({ id: d.id, ...d.data() })); startDocs(); render(); }, () => {}),
     listen(tripRef.collection('stops').orderBy('order'), 'stops'),
     listen(tripRef.collection('places'), 'places'),
     listen(tripRef.collection('contacts'), 'contacts'),
@@ -114,7 +118,18 @@ function openTrip(id) {
 }
 function leaveTrip() {
   S.unsubs.forEach((u) => u()); S.unsubs = [];
+  if (S.docsUnsub) S.docsUnsub(); S.docsUnsub = null; S.docsRole = null; S.docs = [];
   S.tripId = null; S.trip = null; S.members = []; S.stops = []; S.places = []; S.contacts = []; S.flights = [];
+}
+// Guides read every document; everyone else may only query their own (enforced by the rules too).
+function startDocs() {
+  const role = myRole();
+  if (!role || S.docsRole === role) return;
+  if (S.docsUnsub) S.docsUnsub();
+  S.docsRole = role;
+  let q = db.collection('trips').doc(S.tripId).collection('docs');
+  if (role !== 'guide') q = q.where('ownerUid', '==', uid());
+  S.docsUnsub = q.onSnapshot((sn) => { S.docs = sn.docs.map((d) => ({ id: d.id, ...d.data() })); render(); }, () => {});
 }
 function goHome() { leaveTrip(); S.view = 'home'; render(); }
 
@@ -208,9 +223,9 @@ const fieldsFor = (kind) => {
     f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from'), f('to', 'to'),
     f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
     f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
-  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('address', 'address'), f('country', 'country'), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('notes', 'notes', { type: 'textarea' })];
-  if (kind === 'places') return [f('name', 'stop_name', { required: true }), f('address', 'address'), f('country', 'country'), f('phone', 'phone', { type: 'tel' }), f('notes', 'notes', { type: 'textarea' })];
-  return [f('name', 'name', { required: true }), f('phone', 'phone', { type: 'tel' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phone', { type: 'tel' }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'places') return [f('name', 'stop_name', { required: true }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phone', { type: 'tel' }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  return [f('name', 'name', { required: true }), f('phone', 'phone', { type: 'tel' }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 async function saveItem(kind, id, v) {
   const col = db.collection('trips').doc(S.tripId).collection(kind);
@@ -220,7 +235,7 @@ async function saveItem(kind, id, v) {
     let lat = parseFloat(data.lat), lon = parseFloat(data.lon);
     delete data.lat; delete data.lon;
     if (!isFinite(lat) || !isFinite(lon)) {
-      const g = await geocode([data.address || data.name, data.country].filter(Boolean).join(', '), S.lang);
+      const g = await geocode([data.address || data.name, data.city, data.country].filter(Boolean).join(', '), S.lang);
       if (g) { lat = g.lat; lon = g.lon; } else { lat = lon = null; toast(tr('geocode_fail')); }
     }
     data.lat = lat == null ? FV.delete() : lat;
@@ -228,7 +243,21 @@ async function saveItem(kind, id, v) {
     if (!id) data.order = (S.stops.reduce((m, s) => Math.max(m, s.order || 0), 0)) + 1;
   }
   if (kind === 'places' && !id) data.type = TYPE_OF_TAB[S.tab];
-  try { await col.doc(id || undefined).set(data, { merge: true }); } catch { toast(tr('error')); }
+  const ref = col.doc(id || undefined);
+  try { await ref.set(data, { merge: true }); } catch { toast(tr('error')); return; }
+  if ((kind === 'places' || kind === 'stops') && !data.photo) autoPhoto(ref, data);
+}
+// Best-effort photo (own website, then Wikipedia/Commons). Runs in the background, never blocks saving.
+function autoPhoto(ref, d) {
+  findPhoto({ name: d.name, city: d.city, country: d.country, url: d.url, lang: S.lang }).then((u) => u && ref.update({ photo: u })).catch(() => {});
+}
+async function refreshPhoto(kind, id) {
+  const it = listFor(kind).find((x) => x.id === id);
+  if (!it) return;
+  toast(tr('loading'));
+  const u = await findPhoto({ name: it.name, city: it.city, country: it.country, url: it.url, lang: S.lang });
+  if (!u) { toast(tr('no_photo')); return; }
+  try { await db.doc(`trips/${S.tripId}/${kind}/${id}`).update({ photo: u }); } catch { toast(tr('error')); }
 }
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
 async function addItem(kind) {
@@ -273,7 +302,7 @@ async function placeDetails(it) {
   if (!aiKey()) { toast(tr('ai_need_key')); return null; }
   toast(tr('loading'));
   try {
-    const where = [it.address, it.country].filter(Boolean).join(', ');
+    const where = [it.address, it.city, it.country].filter(Boolean).join(', ');
     const a = await askAI(`Explain for travelers: "${it.name}"${where ? ' (' + where + ')' : ''}. Trip: ${S.trip.name}${(S.trip.countries || []).length ? ' in ' + S.trip.countries.join(', ') : ''}. Give what it is, why it is worth visiting, and one practical tip.`, S.lang, aiKey(), aiProvider());
     try { localStorage.setItem(cacheKey, a); } catch {}
     return a;
@@ -302,7 +331,7 @@ async function addToRoute(id) {
     { k: 'notes', label: tr('notes'), type: 'textarea' },
   ], { notes: p.notes });
   if (!v) return;
-  await saveItem('stops', null, { name: p.name, address: p.address || '', country: p.country || '', date: v.date, time: v.time, notes: v.notes, lat: '', lon: '', placeId: p.id });
+  await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date: v.date, time: v.time, notes: v.notes, lat: '', lon: '', placeId: p.id });
 }
 async function askTripAI() {
   const v = await openForm(tr('ask_ai'), [{ k: 'q', label: tr('ai_prompt'), type: 'textarea', required: true }]);
@@ -322,6 +351,99 @@ function briefing() {
   if (!speak(text, ttsLang(S.lang))) { toast(tr('no_voice')); showText(tr('briefing'), text, false); }
 }
 
+/* ---------- documents (stored in Firestore as base64, max 700 KB each) ---------- */
+const SAFE_MIME = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/;
+function attLabel(att) {
+  if (att === 'trip') return tr('whole_trip');
+  const [kind, id] = att.split(':');
+  const it = listFor(kind).find((x) => x.id === id);
+  return it ? (it.name || [it.from, it.to].filter(Boolean).join(' → ')) : att;
+}
+async function compressImage(file) {
+  const bmp = await createImageBitmap(file).catch(() => null);
+  if (!bmp) return null;
+  for (const [max, q] of [[1600, 0.8], [1400, 0.7], [1100, 0.6], [900, 0.5], [700, 0.45]]) {
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q));
+    if (blob && blob.size <= MAX_FILE_BYTES) return blob;
+  }
+  return null;
+}
+const toBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+async function uploadFile(att, file) {
+  if (!file) return;
+  let blob = file, mime = file.type, name = file.name;
+  if (mime.startsWith('image/')) { blob = await compressImage(file); mime = 'image/jpeg'; name = name.replace(/\.[^.]+$/, '') + '.jpg'; }
+  else if (mime !== 'application/pdf') { toast(tr('error')); return; }
+  if (!blob || blob.size > MAX_FILE_BYTES) { toast(tr('file_too_big')); return; }
+  const tripRef = db.collection('trips').doc(S.tripId);
+  const ref = tripRef.collection('docs').doc();
+  const b = db.batch();
+  b.set(ref, { ownerUid: uid(), ownerName: S.user.displayName || S.user.email || '', name, mime, size: blob.size, attachedTo: att, createdAt: FV.serverTimestamp() });
+  b.set(tripRef.collection('docfiles').doc(ref.id), { ownerUid: uid(), data: await toBase64(blob) });
+  try { await b.commit(); toast(tr('uploaded')); } catch { toast(tr('error')); return; }
+  setTimeout(() => { if ($('#dlg').open) openDocs(att); }, 400);
+}
+async function viewDoc(id) {
+  const meta = S.docs.find((d) => d.id === id);
+  if (!meta) return;
+  try {
+    const snap = await db.doc(`trips/${S.tripId}/docfiles/${id}`).get();
+    const bytes = Uint8Array.from(atob(snap.data().data), (c) => c.charCodeAt(0));
+    const safe = SAFE_MIME.test(meta.mime || ''); // never render anything but images/PDF inline
+    const url = URL.createObjectURL(new Blob([bytes], { type: safe ? meta.mime : 'application/octet-stream' }));
+    showHtml(`<h3>${esc(meta.name)}</h3>${safe && meta.mime.startsWith('image/') ? `<img src="${url}" alt="" style="max-width:100%;border-radius:12px">` : ''}
+      <p class="row">${safe ? `<a class="btn" href="${url}" target="_blank" rel="noopener">${tr('view')}</a>` : ''}<a class="btn sec" href="${url}" download="${esc(meta.name)}">${tr('download')}</a></p>`);
+  } catch { toast(tr('error')); }
+}
+async function removeDoc(id) {
+  if (!confirm(tr('delete') + '?')) return;
+  const tripRef = db.collection('trips').doc(S.tripId);
+  const b = db.batch();
+  b.delete(tripRef.collection('docs').doc(id)); b.delete(tripRef.collection('docfiles').doc(id));
+  try { await b.commit(); } catch { toast(tr('error')); }
+}
+function docRow(d, withLabel) {
+  const can = isGuide() || d.ownerUid === uid();
+  return `<div class="card"><b>${esc(d.name)}</b><div class="muted">${formatSize(d.size || 0)} · ${tr('uploaded_by')} ${esc(d.ownerName || '')}${withLabel ? ` · ${tr('attached_to')} ${esc(attLabel(d.attachedTo))}` : ''}</div>
+    <div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-dact="view" data-id="${d.id}" data-act="viewDoc">${tr('view')}</button>${can ? `<button type="button" class="btn sm danger" data-dact="del" data-id="${d.id}" data-act="delDoc">${tr('delete')}</button>` : ''}</div></div>`;
+}
+function openDocs(att) {
+  const list = docsFor(S.docs, att);
+  showHtml(`<h3>📎 ${tr('docs_for')} ${esc(attLabel(att))}</h3><p class="muted">${tr('docs_private')}</p>${list.map((d) => docRow(d, false)).join('') || `<p class="muted">${tr('empty')}</p>`}
+    <label class="btn" style="display:inline-block;margin-top:8px">${tr('upload')}<input type="file" id="docfile" accept="image/*,application/pdf" hidden></label>`);
+  $('#docfile').onchange = (e) => uploadFile(att, e.target.files[0]);
+  $('#dlg').querySelectorAll('[data-dact]').forEach((b) => {
+    b.removeAttribute('data-act');
+    b.onclick = () => (b.dataset.dact === 'view' ? viewDoc(b.dataset.id) : removeDoc(b.dataset.id).then(() => setTimeout(() => { if ($('#dlg').open) openDocs(att); }, 400)));
+  });
+}
+
+/* ---------- trip management ---------- */
+async function deleteTrip() {
+  if (!confirm(tr('confirm_delete_trip'))) return;
+  const tripRef = db.collection('trips').doc(S.tripId);
+  try {
+    for (const c of ['stops', 'places', 'contacts', 'flights', 'docs', 'docfiles']) {
+      const snap = await tripRef.collection(c).get();
+      for (let i = 0; i < snap.docs.length; i += 400) { const b = db.batch(); snap.docs.slice(i, i + 400).forEach((d) => b.delete(d.ref)); await b.commit(); }
+    }
+    const ms = await tripRef.collection('members').get();
+    const b = db.batch(); ms.docs.filter((d) => d.id !== uid()).forEach((d) => b.delete(d.ref)); await b.commit();
+    await tripRef.delete();
+    await tripRef.collection('members').doc(uid()).delete();
+    toast(tr('trip_deleted')); goHome();
+  } catch { toast(tr('error')); }
+}
+async function leaveThisTrip() {
+  if (!canDemote(S.members, uid())) { toast(tr('last_guide')); return; }
+  if (!confirm(tr('confirm_leave'))) return;
+  try { await db.doc(`trips/${S.tripId}/members/${uid()}`).delete(); goHome(); } catch { toast(tr('error')); }
+}
+
 /* ---------- views ---------- */
 const fmtDate = (d, opts) => (d ? new Intl.DateTimeFormat(ttsLang(S.lang), opts || { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00')) : '');
 const fmtDateTime = (v) => (v ? new Intl.DateTimeFormat(ttsLang(S.lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(v)) : '');
@@ -337,25 +459,33 @@ function viewLogin() {
   return `<div class="hero"><div style="font-size:3rem">🧭</div><h1>${tr('app_name')}</h1><p class="muted">${LANGS.map(([c, n]) => `<a href="#" data-act="lang" data-v="${c}">${n}</a>`).join(' · ')}</p><p><button class="btn" data-act="login">${tr('sign_in_google')}</button></p></div>`;
 }
 function viewHome() {
-  const trips = S.trips.length ? S.trips.map((x) => `<div class="card" data-act="open" data-id="${x.id}" style="cursor:pointer"><h3>${esc(x.name)}</h3><div>${chips(x.countries)}<span class="chip">${tr(x.role)}</span></div></div>`).join('') : `<p class="muted">${tr('no_trips')}</p>`;
-  return header(tr('my_trips')) + banner() + trips + `<div class="row grow" style="margin-top:14px"><button class="btn" data-act="newTrip">+ ${tr('new_trip')}</button><button class="btn sec" data-act="joinForm">${tr('join_with_code')}</button></div>`;
+  const created = (x) => (x.createdAt?.toDate ? new Intl.DateTimeFormat(ttsLang(S.lang), { dateStyle: 'medium', timeStyle: 'short' }).format(x.createdAt.toDate()) : '');
+  const trips = S.trips.length ? S.trips.map((x) => `<div class="card" data-act="open" data-id="${x.id}" style="cursor:pointer"><h3>${esc(x.name)}</h3><div>${chips(x.countries)}<span class="chip">${tr(x.role)}</span></div><div class="muted">${tr('created_at')}: ${esc(created(x))}</div></div>`).join('') : `<p class="muted">${tr('no_trips')}</p>`;
+  return header(tr('my_trips')) + banner() + `<div class="muted">${tr('signed_in_as')}: <b>${esc(S.user?.email)}</b></div>` + trips + `<div class="row grow" style="margin-top:14px"><button class="btn" data-act="newTrip">+ ${tr('new_trip')}</button><button class="btn sec" data-act="joinForm">${tr('join_with_code')}</button></div>`;
 }
-const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'members'];
+const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
+const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
+const linkTo = (u) => { const x = safeUrl(u); return x ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(new URL(x).hostname)}</a>` : esc(u); };
+const telTo = (p) => (p ? `<a href="tel:${esc(p)}" dir="ltr">${esc(p)}</a>` : '');
+const attKey = (kind, id) => `${kind}:${id}`;
+const docBtn = (kind, id) => { const n = docsFor(S.docs, attKey(kind, id)).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
 function itemCard(kind, it, idx) {
   const g = isGuide();
   const href = (isFinite(it.lat) && isFinite(it.lon))
     ? `https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lon}`
-    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([it.name, it.address, it.country].filter(Boolean).join(' '))}`;
-  const btn = (act, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="${kind}" data-id="${it.id}">${label}</button>`;
-  return `<div class="card"><h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}</h3>
-    ${it.address ? `<div class="muted">${esc(it.address)}${it.country ? ', ' + esc(it.country) : ''}</div>` : ''}
-    ${it.phone ? `<div class="muted" dir="ltr">${esc(it.phone)}</div>` : ''}
-    ${it.notes ? `<div style="margin-top:6px;white-space:pre-wrap">${esc(it.notes)}</div>` : ''}
+    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([it.name, it.address, it.city, it.country].filter(Boolean).join(' '))}`;
+  const btn = (act, label, cls = '', title = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="${kind}" data-id="${it.id}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${label}</button>`;
+  const photo = typeof it.photo === 'string' && it.photo.startsWith('https://') ? `<img class="photo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(it.photo)}">` : '';
+  const rich = kind === 'stops' || kind === 'places';
+  return `<div class="card">${photo}<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}</h3>
+    ${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv('phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
       ${it.phone ? `<a class="btn sm sec" href="tel:${esc(it.phone)}">${tr('call')}</a>` : ''}
-      ${kind === 'stops' || kind === 'places' ? btn('explain', '✨', 'sec').replace('<button', `<button title="${tr('details')}" aria-label="${tr('details')}"`) + btn('listen', '🔊', 'sec').replace('<button', `<button title="${tr('listen')}" aria-label="${tr('listen')}"`) : ''}
-      ${g && kind === 'places' ? (S.stops.some((s) => s.placeId === it.id) ? `<span class="chip">✓ ${tr('in_route')}</span>` : `<button class="btn sm" data-act="toRoute" data-id="${it.id}">＋ ${tr('add_to_route')}</button>`) : ''}
+      ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
+      ${docBtn(kind, it.id)}
+      ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}
+      ${g && kind === 'places' ? (S.stops.some((x) => x.placeId === it.id) ? `<span class="chip">✓ ${tr('in_route')}</span>` : `<button class="btn sm" data-act="toRoute" data-id="${it.id}">＋ ${tr('add_to_route')}</button>`) : ''}
       ${g ? btn('edit', tr('edit'), 'sec') + btn('del', tr('delete'), 'danger') : ''}
       ${g && kind === 'stops' ? btn('up', '↑', 'sec') + btn('down', '↓', 'sec') : ''}
     </div></div>`;
@@ -364,11 +494,8 @@ function flightCard(f) {
   const g = isGuide();
   const btn = (act, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="flights" data-id="${f.id}">${label}</button>`;
   return `<div class="card"><h3>✈️ ${esc(f.from)} → ${esc(f.to)} <span class="chip">${tr(f.direction || 'other')}</span></h3>
-    <div class="muted">${esc([f.airline, f.number].filter(Boolean).join(' '))}</div>
-    <div dir="ltr" style="text-align:start">${esc(fmtDateTime(f.departAt))}${f.arriveAt ? ' → ' + esc(fmtDateTime(f.arriveAt)) : ''}</div>
-    ${f.code ? `<div class="muted">${tr('booking_code')}: <b dir="ltr">${esc(f.code)}</b></div>` : ''}
-    ${f.notes ? `<div style="white-space:pre-wrap">${esc(f.notes)}</div>` : ''}
-    ${g ? `<div class="row" style="margin-top:10px">${btn('edit', tr('edit'), 'sec')}${btn('del', tr('delete'), 'danger')}</div>` : ''}</div>`;
+    ${kv('airline', esc(f.airline))}${kv('flight_no', esc(f.number))}${kv('departs', esc(fmtDateTime(f.departAt)))}${kv('arrives', esc(fmtDateTime(f.arriveAt)))}${kv('booking_code', f.code ? `<b dir="ltr">${esc(f.code)}</b>` : '')}${kv('notes', f.notes ? `<span style="white-space:pre-wrap">${esc(f.notes)}</span>` : '')}
+    <div class="row" style="margin-top:10px">${docBtn('flights', f.id)}${g ? btn('edit', tr('edit'), 'sec') + btn('del', tr('delete'), 'danger') : ''}</div></div>`;
 }
 function tabContent() {
   const g = isGuide();
@@ -390,9 +517,14 @@ function tabContent() {
   if (S.tab === 'contacts') {
     return (S.contacts.length ? S.contacts.map((c) => itemCard('contacts', c)).join('') : `<p class="muted">${tr('empty')}</p>`) + add('contacts');
   }
+  if (S.tab === 'docs') {
+    return `<p class="muted">${tr('docs_private')}</p>` + (S.docs.length ? S.docs.map((d) => docRow(d, true)).join('') : `<p class="muted">${tr('empty')}</p>`) +
+      `<button class="btn" data-act="docs" data-kind="trip" data-id="trip">📎 ${tr('upload')}</button>`;
+  }
   const rows = S.members.map((m) => `<div class="card"><div class="row"><div style="flex:1"><h3>${esc(m.name || m.uid)}</h3><span class="chip">${tr(m.role)}</span></div>
     ${g && m.uid !== uid() ? `<button class="btn sm sec" data-act="role" data-uid="${m.uid}" data-role="${m.role === 'guide' ? 'traveler' : 'guide'}">${tr(m.role === 'guide' ? 'make_traveler' : 'make_guide')}</button><button class="btn sm danger" data-act="rmMember" data-uid="${m.uid}">${tr('remove')}</button>` : ''}</div></div>`).join('');
-  return rows + (g ? `<button class="btn" data-act="invite">+ ${tr('create_invite')}</button>` : '');
+  return rows + (g ? `<button class="btn" data-act="invite">+ ${tr('create_invite')}</button>` : '') +
+    `<div class="row" style="margin-top:18px"><button class="btn sm sec" data-act="leaveTrip">${tr('leave_trip')}</button>${g ? `<button class="btn sm danger" data-act="delTrip">${tr('delete_trip')}</button>` : ''}</div>`;
 }
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
@@ -408,7 +540,7 @@ function viewSettings() {
     <label>${tr('ai_provider')}</label><select data-set="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${aiProvider() === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select>
     <label>${tr('ai_key')}</label><input data-set="key" type="password" autocomplete="off" value="${esc(aiKey())}" dir="ltr">
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
-    <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
+    <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
 function initMap() {
   const el = $('#map');
@@ -430,6 +562,7 @@ function draw() {
   const v = S.view;
   app.innerHTML = v === 'login' ? viewLogin() : v === 'home' ? viewHome() : v === 'trip' ? viewTrip() : v === 'settings' ? viewSettings() : `<p class="muted" style="text-align:center;margin-top:40vh">${tr('loading')}</p>`;
   if (v === 'trip' && S.tab === 'route') initMap();
+  $('#ver').textContent = 'v' + APP_VERSION;
 }
 
 /* ---------- events ---------- */
@@ -450,6 +583,8 @@ document.addEventListener('click', (e) => {
     tab: () => { S.tab = v; render(); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     up: () => moveStop(id, -1), down: () => moveStop(id, 1),
+    photo: () => refreshPhoto(kind, id), docs: () => openDocs(kind === 'trip' ? 'trip' : attKey(kind, id)), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
+    leaveTrip: leaveThisTrip, delTrip: deleteTrip,
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
     startTrip: () => setStatus('active', 'confirm_start'), finishTrip: () => setStatus('finished', 'confirm_finish'), reopenTrip: () => setStatus('planned'),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
@@ -464,6 +599,7 @@ document.addEventListener('change', (e) => {
   if (k === 'provider') localStorage.setItem('ai.provider', e.target.value);
   if (k === 'key') localStorage.setItem('ai.key', e.target.value.trim());
 });
+document.addEventListener('error', (e) => { if (e.target.classList?.contains('photo')) e.target.style.display = 'none'; }, true);
 addEventListener('online', render); addEventListener('offline', render);
 if ('speechSynthesis' in window) speechSynthesis.getVoices();
 applyLang(); render();

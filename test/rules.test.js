@@ -1,7 +1,7 @@
 import test, { before, after, beforeEach } from 'node:test';
 import fs from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, setDoc, getDoc, updateDoc, writeBatch, Timestamp, collectionGroup, query, where, getDocs } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, deleteDoc, writeBatch, Timestamp, collectionGroup, query, where, getDocs } from 'firebase/firestore';
 
 let env;
 const future = () => Timestamp.fromMillis(Date.now() + 3600_000);
@@ -99,4 +99,30 @@ test('flights: members read, only guide writes', async () => {
 test('guide can start/finish trip (status) and set dates; traveler cannot', async () => {
   await assertSucceeds(updateDoc(doc(as('g1'), 'trips/t1'), { status: 'active', startDate: '2026-07-01', endDate: '2026-07-10' }));
   await assertFails(updateDoc(doc(as('tr1'), 'trips/t1'), { status: 'finished' }));
+});
+
+test('docs: owner and guide read; other traveler cannot; upload only as self', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'trips/t1/members/tr2'), { uid: 'tr2', role: 'traveler' });
+    await setDoc(doc(ctx.firestore(), 'trips/t1/docs/d1'), { ownerUid: 'tr1', name: 'ticket.pdf', attachedTo: 'trip' });
+    await setDoc(doc(ctx.firestore(), 'trips/t1/docfiles/d1'), { ownerUid: 'tr1', data: 'QUJD' });
+  });
+  await assertSucceeds(getDoc(doc(as('tr1'), 'trips/t1/docs/d1')));
+  await assertSucceeds(getDoc(doc(as('g1'), 'trips/t1/docs/d1')));
+  await assertFails(getDoc(doc(as('tr2'), 'trips/t1/docs/d1')));
+  await assertFails(getDoc(doc(as('tr2'), 'trips/t1/docfiles/d1')));
+  await assertSucceeds(getDoc(doc(as('g1'), 'trips/t1/docfiles/d1')));
+  await assertSucceeds(setDoc(doc(as('tr2'), 'trips/t1/docs/d2'), { ownerUid: 'tr2', name: 'x', attachedTo: 'trip' }));
+  await assertFails(setDoc(doc(as('tr2'), 'trips/t1/docs/d3'), { ownerUid: 'tr1', name: 'x', attachedTo: 'trip' }));
+  await assertFails(setDoc(doc(as('stranger'), 'trips/t1/docs/d4'), { ownerUid: 'stranger', name: 'x', attachedTo: 'trip' }));
+});
+test('docs: only owner or guide deletes; oversized file rejected', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'trips/t1/members/tr2'), { uid: 'tr2', role: 'traveler' });
+    await setDoc(doc(ctx.firestore(), 'trips/t1/docs/d1'), { ownerUid: 'tr1', name: 'a', attachedTo: 'trip' });
+  });
+  await assertFails(deleteDoc(doc(as('tr2'), 'trips/t1/docs/d1')));
+  await assertSucceeds(deleteDoc(doc(as('tr1'), 'trips/t1/docs/d1')));
+  await assertFails(setDoc(doc(as('tr1'), 'trips/t1/docfiles/big'), { ownerUid: 'tr1', data: 'A'.repeat(1_000_001) }));
+  await assertSucceeds(setDoc(doc(as('tr1'), 'trips/t1/docfiles/ok'), { ownerUid: 'tr1', data: 'A'.repeat(900_000) }));
 });

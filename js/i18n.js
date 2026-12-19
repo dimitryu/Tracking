@@ -1,4 +1,10 @@
 const en = {
+  city: 'City', url: 'Website / link', photo_url: 'Photo link (optional)', version: 'Version', docs: 'Documents', documents: 'Documents',
+  upload: 'Upload file', view: 'Open', download: 'Download', docs_private: 'Documents are visible only to you and the guides',
+  file_too_big: 'File is too large (max 700 KB). Try a smaller file or a photo.', uploaded: 'Uploaded', uploaded_by: 'Uploaded by', attached_to: 'Attached to',
+  whole_trip: 'Whole trip', refresh_photo: 'Find photo', no_photo: 'No photo found', created_at: 'Created', delete_trip: 'Delete trip', leave_trip: 'Leave trip',
+  confirm_delete_trip: 'Delete this trip and everything in it? This cannot be undone.', confirm_leave: 'Leave this trip?', trip_deleted: 'Trip deleted',
+  docs_for: 'Documents for', website: 'Website', flight_label: 'Flight',
   details: 'Details', listen: 'Listen', add_to_route: 'Add to route', in_route: 'In route', date: 'Date', time: 'Time',
   start_date: 'Start date', end_date: 'End date', day_n: 'Day', unscheduled: 'Not scheduled', start_trip: 'Start trip',
   finish_trip: 'Finish trip', reopen_trip: 'Reopen', status_planned: 'Planned', status_active: 'In progress', status_finished: 'Finished',
@@ -29,6 +35,12 @@ const en = {
   stop_n: 'Stop', close: 'Close', ok: 'OK'
 };
 const he = {
+  city: 'עיר', url: 'אתר / קישור', photo_url: 'קישור לתמונה (אופציונלי)', version: 'גרסה', docs: 'מסמכים', documents: 'מסמכים',
+  upload: 'העלה קובץ', view: 'פתח', download: 'הורד', docs_private: 'המסמכים גלויים רק לך ולמדריכים',
+  file_too_big: 'הקובץ גדול מדי (עד 700KB). נסה קובץ קטן יותר או תמונה.', uploaded: 'הועלה', uploaded_by: 'הועלה על ידי', attached_to: 'מצורף ל',
+  whole_trip: 'כל הטיול', refresh_photo: 'חפש תמונה', no_photo: 'לא נמצאה תמונה', created_at: 'נוצר', delete_trip: 'מחק טיול', leave_trip: 'עזוב טיול',
+  confirm_delete_trip: 'למחוק את הטיול וכל מה שבו? אי אפשר לבטל.', confirm_leave: 'לעזוב את הטיול?', trip_deleted: 'הטיול נמחק',
+  docs_for: 'מסמכים עבור', website: 'אתר', flight_label: 'טיסה',
   details: 'פרטים', listen: 'האזנה', add_to_route: 'הוסף למסלול', in_route: 'במסלול', date: 'תאריך', time: 'שעה',
   start_date: 'תאריך התחלה', end_date: 'תאריך סיום', day_n: 'יום', unscheduled: 'ללא תאריך', start_trip: 'התחל טיול',
   finish_trip: 'סיים טיול', reopen_trip: 'פתח מחדש', status_planned: 'מתוכנן', status_active: 'בעיצומו', status_finished: 'הסתיים',
@@ -59,6 +71,12 @@ const he = {
   stop_n: 'תחנה', close: 'סגור', ok: 'אישור'
 };
 const ru = {
+  city: 'Город', url: 'Сайт / ссылка', photo_url: 'Ссылка на фото (необязательно)', version: 'Версия', docs: 'Документы', documents: 'Документы',
+  upload: 'Загрузить файл', view: 'Открыть', download: 'Скачать', docs_private: 'Документы видны только вам и гидам',
+  file_too_big: 'Файл слишком большой (макс. 700 КБ). Попробуйте меньший файл или фото.', uploaded: 'Загружено', uploaded_by: 'Загрузил', attached_to: 'Прикреплено к',
+  whole_trip: 'Вся поездка', refresh_photo: 'Найти фото', no_photo: 'Фото не найдено', created_at: 'Создана', delete_trip: 'Удалить поездку', leave_trip: 'Покинуть поездку',
+  confirm_delete_trip: 'Удалить поездку и всё в ней? Это нельзя отменить.', confirm_leave: 'Покинуть поездку?', trip_deleted: 'Поездка удалена',
+  docs_for: 'Документы для', website: 'Сайт', flight_label: 'Рейс',
   details: 'Подробности', listen: 'Слушать', add_to_route: 'Добавить в маршрут', in_route: 'В маршруте', date: 'Дата', time: 'Время',
   start_date: 'Дата начала', end_date: 'Дата окончания', day_n: 'День', unscheduled: 'Без даты', start_trip: 'Начать поездку',
   finish_trip: 'Завершить поездку', reopen_trip: 'Открыть снова', status_planned: 'Запланирована', status_active: 'В процессе', status_finished: 'Завершена',

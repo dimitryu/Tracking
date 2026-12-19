@@ -67,3 +67,36 @@ test('dayNumber: 1-based from trip start, null when unknown or before start', ()
   assert.equal(dayNumber('2026-07-01', '2026-06-30'), null);
   assert.equal(dayNumber(null, '2026-07-04'), null);
 });
+
+import { safeUrl, matchesTitle, canViewDoc, docsFor, formatSize } from '../js/lib.js';
+test('safeUrl: only http(s), adds https, rejects script schemes', () => {
+  assert.equal(safeUrl('https://a.com/x?y=1'), 'https://a.com/x?y=1');
+  assert.equal(safeUrl('a.com/menu'), 'https://a.com/menu');
+  assert.equal(safeUrl('javascript:alert(1)'), null);
+  assert.equal(safeUrl('data:text/html,hi'), null);
+  assert.equal(safeUrl('  '), null);
+  assert.equal(safeUrl('example.com:8080/p'), 'https://example.com:8080/p');
+});
+test('matchesTitle: needs a shared significant word', () => {
+  assert.equal(matchesTitle('Colosseum Rome', 'Colosseum'), true);
+  assert.equal(matchesTitle('Trattoria Mario', 'Colosseum'), false);
+  assert.equal(matchesTitle('Hotel de Paris', 'Hôtel de Paris Monte-Carlo'), true);
+});
+test('canViewDoc: guide sees all, others only own', () => {
+  const d = { ownerUid: 'u1' };
+  assert.equal(canViewDoc(d, 'u1', 'traveler'), true);
+  assert.equal(canViewDoc(d, 'u2', 'traveler'), false);
+  assert.equal(canViewDoc(d, 'u2', 'guide'), true);
+});
+test('docsFor filters by attachment; formatSize', () => {
+  const docs = [{ id: 1, attachedTo: 'places:p1' }, { id: 2, attachedTo: 'trip' }];
+  assert.deepEqual(docsFor(docs, 'places:p1').map((d) => d.id), [1]);
+  assert.equal(formatSize(2048), '2 KB');
+  assert.equal(formatSize(500), '500 B');
+});
+
+import fs from 'node:fs';
+import { APP_VERSION } from '../js/version.js';
+test('service worker cache name matches app version', () => {
+  assert.match(fs.readFileSync('sw.js', 'utf8'), new RegExp(`CACHE = 'trips-v${APP_VERSION.replace(/\./g, '\\.')}'`));
+});
