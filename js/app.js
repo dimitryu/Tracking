@@ -906,8 +906,8 @@ async function initMap() {
   const dates = mapDays(S.stops, S.flights);
   const colorOf = (w) => (S.mapDay !== 'all' ? DAY_COLORS[0] : w.date ? DAY_COLORS[Math.max(0, dates.indexOf(w.date)) % DAY_COLORS.length] : '#6b7280');
   S.map = L.map(el, { scrollWheelZoom: false });
-  // CARTO Voyager draws place names in English/Latin whatever the UI language is.
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO' }).addTo(S.map);
+  // Esri World Street Map labels places in English/Latin whatever the UI language is (CARTO now needs an API key).
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Tiles &copy; Esri' }).addTo(S.map);
   const ll = pts.map((w) => w.pos);
   const legs = await roadRoute(ll);
   if (tok !== S.mapTok) return;
