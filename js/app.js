@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, parsePhones, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto } from './photo.js';
 import { geocode } from './geo.js';
@@ -42,7 +42,7 @@ function openForm(title, fields, values = {}) {
     const inputs = fields.map((f) => {
       const v = esc(values[f.k]);
       let el;
-      if (f.type === 'textarea') el = `<textarea name="${f.k}">${v}</textarea>`;
+      if (f.type === 'textarea') el = `<textarea name="${f.k}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}>${v}</textarea>`;
       else if (f.type === 'select') el = `<select name="${f.k}">${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${values[f.k] === val ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
       else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
@@ -223,9 +223,9 @@ const fieldsFor = (kind) => {
     f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from'), f('to', 'to'),
     f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
     f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
-  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phone', { type: 'tel' }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
-  if (kind === 'places') return [f('name', 'stop_name', { required: true }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phone', { type: 'tel' }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
-  return [f('name', 'name', { required: true }), f('phone', 'phone', { type: 'tel' }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'places') return [f('name', 'stop_name', { required: true }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 async function saveItem(kind, id, v) {
   const col = db.collection('trips').doc(S.tripId).collection(kind);
@@ -466,7 +466,13 @@ function viewHome() {
 const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
 const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
 const linkTo = (u) => { const x = safeUrl(u); return x ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(new URL(x).hostname)}</a>` : esc(u); };
-const telTo = (p) => (p ? `<a href="tel:${esc(p)}" dir="ltr">${esc(p)}</a>` : '');
+const telTo = (p) => parsePhones(p).map((x) => `<div>${x.label ? `<span class="muted">${esc(x.label)}: </span>` : ''}<a href="${telHref(x.number)}" dir="ltr">${esc(x.number)}</a></div>`).join('');
+const callBtn = (p) => {
+  const l = parsePhones(p);
+  if (!l.length) return '';
+  if (l.length === 1) return `<a class="btn sm sec" href="${telHref(l[0].number)}">${tr('call')}</a>`;
+  return `<details class="callmenu"><summary class="btn sm sec">${tr('call')} ▾</summary><div class="menu">${l.map((x) => `<a href="${telHref(x.number)}" dir="ltr">${x.label ? esc(x.label) + ': ' : ''}${esc(x.number)}</a>`).join('')}</div></details>`;
+};
 const attKey = (kind, id) => `${kind}:${id}`;
 const docBtn = (kind, id) => { const n = docsFor(S.docs, attKey(kind, id)).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
 function itemCard(kind, it, idx) {
@@ -478,10 +484,10 @@ function itemCard(kind, it, idx) {
   const photo = typeof it.photo === 'string' && it.photo.startsWith('https://') ? `<img class="photo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(it.photo)}">` : '';
   const rich = kind === 'stops' || kind === 'places';
   return `<div class="card">${photo}<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}</h3>
-    ${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv('phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
+    ${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
-      ${it.phone ? `<a class="btn sm sec" href="tel:${esc(it.phone)}">${tr('call')}</a>` : ''}
+      ${callBtn(it.phone)}
       ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
       ${docBtn(kind, it.id)}
       ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}

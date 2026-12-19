@@ -74,3 +74,14 @@ export const canViewDoc = (doc, uid, role) => role === 'guide' || doc.ownerUid =
 export const docsFor = (docs, attachedTo) => docs.filter((d) => d.attachedTo === attachedTo);
 export function formatSize(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b + ' B'; }
 export const MAX_FILE_BYTES = 700 * 1024;
+
+// A phone field may hold several numbers: one per line (or separated by , or ;), optional "Label: number".
+export function parsePhones(value) {
+  return String(value || '').split(/[\n;,]+/).map((x) => x.trim()).filter(Boolean).map((line) => {
+    const i = line.indexOf(':');
+    const label = i > 0 ? line.slice(0, i).trim() : '';
+    const number = (i > 0 ? line.slice(i + 1) : line).trim();
+    return { label, number };
+  }).filter((p) => /\d/.test(p.number));
+}
+export const telHref = (n) => 'tel:' + String(n).replace(/[^\d+*#]/g, '');

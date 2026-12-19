@@ -100,3 +100,17 @@ import { APP_VERSION } from '../js/version.js';
 test('service worker cache name matches app version', () => {
   assert.match(fs.readFileSync('sw.js', 'utf8'), new RegExp(`CACHE = 'trips-v${APP_VERSION.replace(/\./g, '\\.')}'`));
 });
+
+import { parsePhones, telHref } from '../js/lib.js';
+test('parsePhones: lines/commas/semicolons, optional label, legacy single string', () => {
+  assert.deepEqual(parsePhones('+39 06 123'), [{ label: '', number: '+39 06 123' }]);
+  assert.deepEqual(parsePhones('Reception: 03-1234567\n050-111 2222; 052 333 4444'), [
+    { label: 'Reception', number: '03-1234567' }, { label: '', number: '050-111 2222' }, { label: '', number: '052 333 4444' }]);
+  assert.deepEqual(parsePhones('a, b'), []);
+  assert.deepEqual(parsePhones(''), []);
+  assert.deepEqual(parsePhones(null), []);
+});
+test('telHref keeps only dialable characters', () => {
+  assert.equal(telHref('+39 (06) 123-456'), 'tel:+3906123456');
+  assert.equal(telHref('javascript:alert(1)'), 'tel:1');
+});

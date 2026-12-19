@@ -19,7 +19,7 @@ const colData = {
   members: [{ id: 'u1', data: () => ({ uid: 'u1', role: 'guide', name: 'Dima' }) }],
   stops: [{ id: 's1', data: () => ({ name: 'Colosseum', address: 'Rome', country: 'Italy', lat: 41.89, lon: 12.49, order: 1, date: '2026-07-02', time: '09:00' }) }, { id: 's0', data: () => ({ name: 'Airport', order: 2 }) }],
   places: [
-    { id: 'p1', data: () => ({ name: 'Trattoria <b>X</b>', type: 'restaurant', city: 'Rome', address: 'Via Roma 1', country: 'Italy', phone: '+39 06 123', url: 'javascript:alert(1)', photo: 'https://upload.wikimedia.org/x.jpg' }) },
+    { id: 'p1', data: () => ({ name: 'Trattoria <b>X</b>', type: 'restaurant', city: 'Rome', address: 'Via Roma 1', country: 'Italy', phone: 'Reception: +39 06 123\n050-111 2222', url: 'javascript:alert(1)', photo: 'https://upload.wikimedia.org/x.jpg' }) },
     { id: 'p2', data: () => ({ name: 'Osteria', type: 'restaurant', url: 'example.com/menu', photo: 'http://insecure.example/x.jpg' }) },
   ],
   docs: [{ id: 'd1', data: () => ({ ownerUid: 'u1', ownerName: 'Dima', name: 'ticket.pdf', mime: 'application/pdf', size: 20480, attachedTo: 'flights:f1' }) }],
@@ -79,10 +79,17 @@ test('place cards have details/listen icons and add-to-route (guide)', async () 
   assert.ok(app().querySelector('[data-act="listen"][data-kind="places"]'));
   assert.ok(app().querySelector('[data-act="toRoute"]'));
 });
+test('multiple phones: each is a tel link and Call opens a chooser', async () => {
+  app().querySelector('[data-v="restaurants"]').click(); await tick();
+  const links = [...app().querySelectorAll('a[href^="tel:"]')].map((a) => a.getAttribute('href'));
+  assert.ok(links.includes('tel:+3906123') && links.includes('tel:0501112222'), links.join());
+  assert.ok(app().querySelector('details.callmenu .menu a[href="tel:0501112222"]'));
+  assert.match(app().textContent, /טלפונים/);
+});
 test('place card: labeled fields, safe links, https-only photo, version badge', async () => {
   app().querySelector('[data-v="restaurants"]').click(); await tick();
   const txt = app().textContent;
-  assert.match(txt, /עיר/); assert.match(txt, /Rome/); assert.match(txt, /טלפון/); assert.match(txt, /כתובת/); assert.match(txt, /מדינה/);
+  assert.match(txt, /עיר/); assert.match(txt, /Rome/); assert.match(txt, /טלפונ/); assert.match(txt, /כתובת/); assert.match(txt, /מדינה/);
   assert.equal(app().querySelectorAll('a[href^="javascript"]').length, 0);
   assert.ok(app().querySelector('a[href="https://example.com/menu"]'));
   assert.equal(app().querySelectorAll('img.photo').length, 1, 'only the https photo renders');
