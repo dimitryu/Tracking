@@ -139,3 +139,15 @@ test('routeWaypoints: airports bracket the trip, day mode filters', () => {
   assert.deepEqual(mapDays(stops, fl), ['2027-01-01', '2027-01-02']);
   assert.deepEqual(routeWaypoints(stops, [], 'all').map((w) => w.stop.id), ['b', 'a']);
 });
+
+import { sortTrips } from '../js/lib.js';
+test('sortTrips: by date (undated last) and by country A-Z', () => {
+  const t = [
+    { id: 1, name: 'B', countries: ['Italy'], startDate: '2027-05-01' },
+    { id: 2, name: 'A', countries: ['France'] , createdAt: { seconds: 5 } },
+    { id: 3, name: 'C', countries: ['Georgia'], startDate: '2027-01-10' },
+    { id: 4, name: 'D', countries: [] }];
+  assert.deepEqual(sortTrips(t, 'date').map((x) => x.id), [3, 1, 2, 4]);
+  assert.deepEqual(sortTrips(t, 'alpha', 'en').map((x) => x.id), [2, 3, 1, 4]);
+  assert.deepEqual(sortTrips([{ id: 1, countries: ['ישראל'] }, { id: 2, countries: ['גאורגיה'] }], 'alpha', 'he-IL').map((x) => x.id), [2, 1]);
+});

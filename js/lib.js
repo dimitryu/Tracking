@@ -138,3 +138,19 @@ export function routeWaypoints(stops, flights, day = 'all') {
   if (r && (day === 'all' || day === rDay)) out.push({ type: 'airport', flight: r, query: r.from, date: rDay, ending: true });
   return out;
 }
+
+// Trip ordering on the home screen: 'date' = by start date (undated last, newest-created first), 'alpha' = by first country A-Z, then name.
+export function sortTrips(trips, mode, locale = 'en') {
+  const ts = (x) => x.createdAt?.seconds || 0;
+  const cmp = (a, b) => String(a).localeCompare(String(b), locale, { sensitivity: 'base' });
+  return [...trips].sort((a, b) => {
+    if (mode === 'alpha') {
+      const ca = a.countries?.[0], cb = b.countries?.[0];
+      if (!ca !== !cb) return ca ? -1 : 1;
+      return (ca && cmp(ca, cb)) || cmp(a.name || '', b.name || '');
+    }
+    const da = a.startDate, db = b.startDate;
+    if (!da !== !db) return da ? -1 : 1;
+    return (da && da.localeCompare(db)) || ts(b) - ts(a);
+  });
+}

@@ -30,3 +30,19 @@ export async function findPhoto({ name, city, country, url, lang = 'en' }) {
   const f = files.find((p) => p.imageinfo?.[0]?.thumburl && matchesTitle(name, p.title));
   return f ? httpsOnly(f.imageinfo[0].thumburl) : null;
 }
+
+// Scenic photo for a country: resolve its English article title through Wikipedia (works from any UI language), then pick a landscape-style JPEG from Commons.
+export async function countryPhoto(name, lang = 'en') {
+  const key = `cphoto:${lang}:${String(name).trim().toLowerCase()}`;
+  try { const c = localStorage.getItem(key); if (c !== null) return c || null; } catch { /* ignore */ }
+  let url = null;
+  const d = await withTimeout(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(name)}&gsrlimit=1&prop=pageimages|langlinks&piprop=thumbnail&pithumbsize=640&lllang=en`);
+  const page = Object.values(d?.query?.pages || {})[0];
+  const en = page?.langlinks?.[0]?.['*'] || (lang === 'en' ? page?.title : null) || name;
+  const c = await withTimeout(`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(en + ' landscape')}&gsrlimit=12&prop=imageinfo&iiprop=url|mime&iiurlwidth=480`);
+  const files = Object.values(c?.query?.pages || {}).sort((a, b) => a.index - b.index)
+    .filter((p) => p.imageinfo?.[0]?.mime === 'image/jpeg' && !/flag|map|coat|logo|locator|emblem|seal|stamp|poster/i.test(p.title));
+  url = httpsOnly(files[0]?.imageinfo?.[0]?.thumburl) || httpsOnly(page?.thumbnail?.source);
+  try { localStorage.setItem(key, url || ''); } catch { /* ignore */ }
+  return url;
+}

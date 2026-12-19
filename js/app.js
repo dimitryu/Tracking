@@ -1,7 +1,7 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
-import { findPhoto } from './photo.js';
+import { findPhoto, countryPhoto } from './photo.js';
 import { geocode } from './geo.js';
 import { askAI, speak, stopSpeaking, PROVIDERS } from './ai.js';
 
@@ -13,7 +13,7 @@ const TS = firebase.firestore.Timestamp;
 const S = {
   user: null, lang: localStorage.getItem('lang') || 'he', view: 'loading', prev: 'home',
   trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [], flights: [], docs: [], docsUnsub: null, docsRole: null,
-  tab: 'route', speaking: null, mapDay: 'all', mapTok: 0, unsubs: [], homeUnsub: null, map: null,
+  tab: 'route', sort: localStorage.getItem('tripSort') || 'date', speaking: null, mapDay: 'all', mapTok: 0, unsubs: [], homeUnsub: null, map: null,
 };
 const tr = (k) => t(S.lang, k);
 const uid = () => S.user.uid;
@@ -487,10 +487,38 @@ const chips = (arr) => (arr || []).map((c) => `<span class="chip">${esc(c)}</spa
 function viewLogin() {
   return `<div class="hero"><div style="font-size:3rem">🧭</div><h1>${tr('app_name')}</h1><p class="muted">${LANGS.map(([c, n]) => `<a href="#" data-act="lang" data-v="${c}">${n}</a>`).join(' · ')}</p><p><button class="btn" data-act="login">${tr('sign_in_google')}</button></p></div>`;
 }
+const HUES = [188, 12, 262, 142, 42, 322, 222, 28];
+const hueOf = (str) => HUES[[...String(str)].reduce((h, c) => h + c.charCodeAt(0), 0) % HUES.length];
 function viewHome() {
-  const created = (x) => (x.createdAt?.toDate ? new Intl.DateTimeFormat(ttsLang(S.lang), { dateStyle: 'medium', timeStyle: 'short' }).format(x.createdAt.toDate()) : '');
-  const trips = S.trips.length ? S.trips.map((x) => `<div class="card" data-act="open" data-id="${x.id}" style="cursor:pointer"><h3>${esc(x.name)}</h3><div>${chips(x.countries)}<span class="chip">${tr(x.role)}</span></div><div class="muted">${tr('created_at')}: ${esc(created(x))}</div></div>`).join('') : `<p class="muted">${tr('no_trips')}</p>`;
-  return header(tr('my_trips')) + banner() + `<div class="muted">${tr('signed_in_as')}: <b>${esc(S.user?.email)}</b></div>` + trips + `<div class="row grow" style="margin-top:14px"><button class="btn" data-act="newTrip">+ ${tr('new_trip')}</button><button class="btn sec" data-act="joinForm">${tr('join_with_code')}</button></div>`;
+  const fd = (d) => (d ? new Intl.DateTimeFormat(ttsLang(S.lang), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(d + 'T12:00:00')) : '');
+  const sorted = sortTrips(S.trips, S.sort, ttsLang(S.lang));
+  const tile = (x) => {
+    const c = (x.countries || [])[0] || '';
+    const dates = x.startDate ? fd(x.startDate) + (x.endDate && x.endDate !== x.startDate ? ' – ' + fd(x.endDate) : '') : '';
+    return `<div class="tile" data-act="open" data-id="${x.id}" data-country="${esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
+      <img class="cover" alt="" hidden referrerpolicy="no-referrer">
+      <div class="shade"></div>
+      <span class="chip role">${tr(x.role)}</span>
+      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc((x.countries || []).join(' · '))}</div>${dates ? `<div class="sub">📅 ${esc(dates)}</div>` : ''}</div></div>`;
+  };
+  const sortBar = S.trips.length > 1 ? `<div class="row" style="align-items:center;margin:10px 0"><label for="sort" class="muted" style="margin:0">${tr('sort_by')}</label><select id="sort" data-set="sort"><option value="date" ${S.sort === 'date' ? 'selected' : ''}>${tr('sort_date')}</option><option value="alpha" ${S.sort === 'alpha' ? 'selected' : ''}>${tr('sort_alpha')}</option></select></div>` : '';
+  const grid = S.trips.length ? `${sortBar}<div class="tiles">${sorted.map(tile).join('')}</div>` : `<p class="muted">${tr('no_trips')}</p>`;
+  return header(tr('my_trips')) + banner() + `<div class="muted">${tr('signed_in_as')}: <b>${esc(S.user?.email)}</b></div>` + grid + `<div class="row grow" style="margin-top:14px"><button class="btn" data-act="newTrip">+ ${tr('new_trip')}</button><button class="btn sec" data-act="joinForm">${tr('join_with_code')}</button></div>`;
+}
+// Fill the tiles with a photo of the trip's first country (cached; tiles keep a colour gradient if none is found).
+async function loadCovers() {
+  const tiles = [...document.querySelectorAll('.tile[data-country]')].filter((t) => t.dataset.country);
+  const lang = S.lang;
+  const queue = [...tiles];
+  const worker = async () => {
+    while (queue.length) {
+      const t = queue.shift();
+      const url = await countryPhoto(t.dataset.country, lang).catch(() => null);
+      const img = t.querySelector('img.cover');
+      if (url && img && t.isConnected) { img.onload = () => { img.hidden = false; t.classList.add('has'); }; img.src = url; }
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
 }
 const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
 const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
@@ -676,6 +704,7 @@ function draw() {
   app.innerHTML = v === 'login' ? viewLogin() : v === 'home' ? viewHome() : v === 'trip' ? viewTrip() : v === 'settings' ? viewSettings() : `<p class="muted" style="text-align:center;margin-top:40vh">${tr('loading')}</p>`;
   if (v === 'trip' && S.tab === 'route') initMap();
   paintSpeaking();
+  if (v === 'home') loadCovers();
   $('#ver').textContent = 'v' + APP_VERSION;
 }
 
@@ -711,6 +740,7 @@ document.addEventListener('change', (e) => {
   const k = e.target.dataset?.set;
   if (!k) return;
   if (k === 'lang') { S.lang = e.target.value; localStorage.setItem('lang', S.lang); render(); }
+  if (k === 'sort') { S.sort = e.target.value; localStorage.setItem('tripSort', S.sort); render(); }
   if (k === 'provider') localStorage.setItem('ai.provider', e.target.value);
   if (k === 'key') localStorage.setItem('ai.key', e.target.value.trim());
 });
