@@ -907,7 +907,7 @@ async function initMap() {
   const colorOf = (w) => (S.mapDay !== 'all' ? DAY_COLORS[0] : w.date ? DAY_COLORS[Math.max(0, dates.indexOf(w.date)) % DAY_COLORS.length] : '#6b7280');
   S.map = L.map(el, { scrollWheelZoom: false });
   // CARTO Voyager draws place names in English/Latin whatever the UI language is.
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rasterTiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO' }).addTo(S.map);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '&copy; OpenStreetMap &copy; CARTO' }).addTo(S.map);
   const ll = pts.map((w) => w.pos);
   const legs = await roadRoute(ll);
   if (tok !== S.mapTok) return;
