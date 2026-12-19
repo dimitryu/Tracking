@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
 import { geocode } from './geo.js';
@@ -269,6 +269,17 @@ const fieldsFor = (kind, type) => {
     f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
+// Tries the exact address, then the place name, then just the city: a rough position beats no position.
+async function geocodeItem(it, lang = 'en') {
+  const tries = [[it.address || it.name, it.city, it.country], [it.name, it.city, it.country], [it.city, it.country]]
+    .map((a) => a.filter(Boolean).join(', ')).filter((q, i, arr) => q && arr.indexOf(q) === i && (i < 2 || (it.city && q !== (it.country || ''))));
+  for (let i = 0; i < tries.length; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 1100));
+    const g = await geocode(tries[i], lang);
+    if (g) return { lat: g.lat, lon: g.lon, rough: i === 2 };
+  }
+  return null;
+}
 async function saveItem(kind, id, v) {
   const col = db.collection('trips').doc(S.tripId).collection(kind);
   const data = {};
@@ -277,7 +288,7 @@ async function saveItem(kind, id, v) {
     let lat = parseFloat(data.lat), lon = parseFloat(data.lon);
     delete data.lat; delete data.lon;
     if (!isFinite(lat) || !isFinite(lon)) {
-      const g = await geocode([data.address || data.name, data.city, data.country].filter(Boolean).join(', '), S.lang);
+      const g = await geocodeItem(data, S.lang);
       if (g) { lat = g.lat; lon = g.lon; } else { lat = lon = null; toast(tr('geocode_fail')); }
     }
     data.lat = lat == null ? FV.delete() : lat;
@@ -286,7 +297,7 @@ async function saveItem(kind, id, v) {
   }
   if (kind === 'places') {
     if (!id) data.type = TYPE_OF_TAB[S.tab];
-    const g = await geocode([data.address || data.name, data.city, data.country].filter(Boolean).join(', '), S.lang);
+    const g = await geocodeItem(data, S.lang);
     if (g) { data.lat = g.lat; data.lon = g.lon; }
   }
   const ref = col.doc(id || undefined);
@@ -412,7 +423,7 @@ function briefing() {
   if ((S.trip.countries || []).length) parts.push(`${tr('countries')}: ${S.trip.countries.join(', ')}.`);
   let n = 0;
   groupByDay(S.stops).forEach((g) => {
-    if (g.date) parts.push(`${dayLabel(g.date)}.`);
+    if (g.date) parts.push(`${dayNumber(S.trip?.startDate, g.date) ? tr('day_n') + ' ' + dayNumber(S.trip?.startDate, g.date) + ', ' : ''}${fmtDateLong(g.date)}.`);
     g.items.forEach((s) => parts.push(`${tr('stop_n')} ${++n}: ${s.name}. ${[s.time, s.address, s.notes].filter(Boolean).join('. ')}`));
   });
   const text = parts.join('\n');
@@ -453,7 +464,7 @@ async function uploadFile(att, file) {
   b.set(ref, { ownerUid: uid(), ownerName: S.user.displayName || S.user.email || '', name, mime, size: blob.size, attachedTo: att, createdAt: FV.serverTimestamp() });
   b.set(tripRef.collection('docfiles').doc(ref.id), { ownerUid: uid(), data: await toBase64(blob) });
   try { await b.commit(); toast(tr('uploaded')); } catch { toast(tr('error')); return; }
-  setTimeout(() => { if ($('#dlg').open) openDocs(att); }, 400);
+  setTimeout(() => { if ($('#dlg').open) openDocs(attStr); }, 400);
 }
 async function viewDoc(id) {
   const meta = S.docs.find((d) => d.id === id);
@@ -479,8 +490,10 @@ function docRow(d, withLabel) {
   return `<div class="card"><b>${esc(d.name)}</b><div class="muted">${formatSize(d.size || 0)} · ${tr('uploaded_by')} ${esc(d.ownerName || '')}${withLabel ? ` · ${tr('attached_to')} ${esc(attLabel(d.attachedTo))}` : ''}</div>
     <div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-dact="view" data-id="${d.id}" data-act="viewDoc">${tr('view')}</button>${can ? `<button type="button" class="btn sm danger" data-dact="del" data-id="${d.id}" data-act="delDoc">${tr('delete')}</button>` : ''}</div></div>`;
 }
-function openDocs(att) {
-  const list = docsFor(S.docs, att);
+function openDocs(attStr) {
+  const atts = String(attStr).split(',');
+  const att = atts[0]; // new uploads attach to the card itself
+  const list = docsForMany(S.docs, atts);
   showHtml(`<h3>📎 ${tr('docs_for')} ${esc(attLabel(att))}</h3><p class="muted">${tr('docs_private')}</p>${list.map((d) => docRow(d, false)).join('') || `<p class="muted">${tr('empty')}</p>`}
     <label class="btn" style="display:inline-block;margin-top:8px">${tr('upload')}<input type="file" id="docfile" accept="image/*,application/pdf" hidden></label>`);
   $('#docfile').onchange = (e) => uploadFile(att, e.target.files[0]);
@@ -513,8 +526,9 @@ async function leaveThisTrip() {
 }
 
 /* ---------- views ---------- */
-const fmtDate = (d, opts) => (d ? new Intl.DateTimeFormat(ttsLang(S.lang), opts || { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00')) : '');
-const fmtDateTime = (v) => (v ? new Intl.DateTimeFormat(ttsLang(S.lang), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(v)) : '');
+const fmtDateLong = (d) => (d ? new Intl.DateTimeFormat(ttsLang(S.lang), { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00')) : ''); // for the voice only
+const fmtDate = (d) => fmtDMY(d);
+const fmtDateTime = (v) => fmtDMYHM(v);
 function dayLabel(date) {
   const n = dayNumber(S.trip?.startDate, date);
   return (n ? `${tr('day_n')} ${n} · ` : '') + fmtDate(date);
@@ -529,7 +543,7 @@ function viewLogin() {
 const HUES = [188, 12, 262, 142, 42, 322, 222, 28];
 const hueOf = (str) => HUES[[...String(str)].reduce((h, c) => h + c.charCodeAt(0), 0) % HUES.length];
 function viewHome() {
-  const fd = (d) => (d ? new Intl.DateTimeFormat(ttsLang(S.lang), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(d + 'T12:00:00')) : '');
+  const fd = fmtDMY;
   const sorted = sortTrips(S.trips, S.sort, ttsLang(S.lang));
   const tile = (x) => {
     const c = (x.countries || [])[0] || '';
@@ -572,7 +586,7 @@ const callBtn = (p) => {
   return `<details class="callmenu"><summary class="btn sm sec">${tr('call')} ▾</summary><div class="menu">${l.map((x) => `<a href="${telHref(x.number)}" dir="ltr">${x.label ? esc(x.label) + ': ' : ''}${esc(x.number)}</a>`).join('')}</div></details>`;
 };
 const attKey = (kind, id) => `${kind}:${id}`;
-const docBtn = (kind, id) => { const n = docsFor(S.docs, attKey(kind, id)).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
+const docBtn = (kind, id, placeId) => { const atts = attsFor(kind, id, placeId); const n = docsForMany(S.docs, atts).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" data-att="${atts.join(',')}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
 function itemCard(kind, it, idx) {
   const g = isGuide();
   const cc = coords(it);
@@ -582,13 +596,15 @@ function itemCard(kind, it, idx) {
   const btn = (act, label, cls = '', title = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="${kind}" data-id="${it.id}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${label}</button>`;
   const photo = typeof it.photo === 'string' && it.photo.startsWith('https://') ? `<img class="photo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(it.photo)}">` : '';
   const rich = kind === 'stops' || kind === 'places';
+  const pl = kind === 'stops' && it.placeId ? S.places.find((p) => p.id === it.placeId) : null;
+  const ci = it.checkIn || pl?.checkIn, co = it.checkOut || pl?.checkOut;
   return `<div class="card">${photo}<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}${kind === 'stops' && it.visited ? ` <span class="chip done">✓ ${tr('visited')}</span>` : ''}</h3>
-    ${kv('check_in', esc(it.checkIn ? fmtDate(it.checkIn, { day: 'numeric', month: 'short', year: 'numeric' }) : ''))}${kv('check_out', esc(it.checkOut ? fmtDate(it.checkOut, { day: 'numeric', month: 'short', year: 'numeric' }) : ''))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
+    ${kv('check_in', esc(fmtDate(ci)))}${kv('check_out', esc(fmtDate(co)))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
       ${callBtn(it.phone)}
       ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
-      ${docBtn(kind, it.id)}
+      ${docBtn(kind, it.id, it.placeId)}
       ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}
       ${g && kind === 'places' ? (S.stops.some((x) => x.placeId === it.id) ? `<span class="chip">✓ ${tr('in_route')}</span>` : `<button class="btn sm" data-act="toRoute" data-id="${it.id}">＋ ${tr('add_to_route')}</button>`) : ''}
       ${g ? btn('edit', tr('edit'), 'sec') + btn('del', tr('delete'), 'danger') : ''}
@@ -677,15 +693,14 @@ async function airportPos(q) {
 async function lazyPos(it) {
   const c0 = coords(it);
   if (c0) return c0;
-  const q = [it.address || it.name, it.city, it.country].filter(Boolean).join(', ');
-  if (!q) return null;
-  let c; try { c = JSON.parse(localStorage.getItem('geo.items') || '{}'); } catch { c = {}; }
-  const key = q.toLowerCase();
-  if (key in c) return c[key];
-  await new Promise((r) => setTimeout(r, 1100));
-  const g = await geocode(q, 'en');
-  c[key] = g ? [g.lat, g.lon] : null;
-  try { localStorage.setItem('geo.items', JSON.stringify(c)); } catch { /* ignore */ }
+  const key = [it.address || it.name, it.city, it.country].filter(Boolean).join(', ').toLowerCase();
+  if (!key) return null;
+  let c; try { c = JSON.parse(localStorage.getItem('geo.items2') || '{}'); } catch { c = {}; }
+  if (c[key]) return c[key];
+  const g = await geocodeItem(it, 'en');
+  if (!g) return null; // failures are not cached, so fixing the address works at once
+  c[key] = [g.lat, g.lon];
+  try { localStorage.setItem('geo.items2', JSON.stringify(c)); } catch { /* ignore */ }
   return c[key];
 }
 const routeCache = new Map();
@@ -749,7 +764,8 @@ async function initMap() {
     if (tok !== S.mapTok) return;
   }
   const pts = wps.filter((w) => w.pos);
-  const missing = wps.filter((w) => !w.pos && w.type === 'airport').map((w) => w.query);
+  const missing = wps.filter((w) => !w.pos && w.type === 'airport').map((w) => '✈ ' + w.query)
+    .concat(S.stops.filter((x) => (S.mapDay === 'all' || x.date === S.mapDay) && !stops.some((y) => y.id === x.id && coords(y))).map((x) => x.name));
   if (!pts.length) { el.style.display = 'none'; if (sum) sum.textContent = tr('map_empty'); return; }
   el.style.display = '';
   const dates = mapDays(S.stops, S.flights);
@@ -773,13 +789,15 @@ async function initMap() {
     L.marker(w.pos, { icon: L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] }), title: w.type === 'airport' ? w.query : w.type === 'hotel' ? w.place.name : w.stop.name })
       .addTo(S.map).on('click', () => openPoint(w)).bindTooltip(name);
   });
-  S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
+  S.map.invalidateSize();
+  const spread = Math.max(...ll.map((p) => Math.abs(p[0] - ll[0][0]) + Math.abs(p[1] - ll[0][1])));
+  if (spread < 0.0005) S.map.setView(ll[0], 15); else S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
   addPlaceMarkers(tok, wps);
   if (legs) {
     const km = legs.reduce((a, l) => a + l.dist, 0) / 1000, dur = legs.reduce((a, l) => a + l.dur, 0);
     if (sum) sum.textContent = `🚗 ${km.toFixed(km < 10 ? 1 : 0)} ${tr('km')} · ${fmtDur(dur)} · ${pts.length} ${tr('points')}`;
   } else if (sum) sum.textContent = pts.length < 2 ? tr('map_need_two') : `${pts.length} ${tr('points')}`;
-  if (sum && missing.length) sum.textContent += ` · ${tr('airport_unknown')}: ${missing.join(', ')}`;
+  if (sum && missing.length) sum.textContent += ` · ⚠ ${tr('airport_unknown')}: ${missing.join(', ')}`;
   const doneChip = pts.some((w) => w.stop?.visited) ? `<span class="chip done">✓ ${tr('visited')}</span>` : '';
   const hint = S.places.length ? `<div class="muted" style="width:100%;margin-top:4px">${tr('map_places_hint')}</div>` : '';
   if (legend) legend.innerHTML = hint + doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
@@ -814,7 +832,7 @@ document.addEventListener('click', (e) => {
     tab: () => { S.tab = v; render(); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     visit: () => toggleVisited(id), up: () => moveStop(id, -1), down: () => moveStop(id, 1),
-    photo: () => refreshPhoto(kind, id), docs: () => openDocs(kind === 'trip' ? 'trip' : attKey(kind, id)), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
+    photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
     leaveTrip: leaveThisTrip, delTrip: deleteTrip,
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),

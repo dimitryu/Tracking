@@ -152,12 +152,14 @@ export function routeWaypoints(stops, flights, day = 'all', hotels = []) {
     if (numbered.some((w) => !w.date)) days.push(null);
   } else days = [day];
   const out = [];
-  const pushHotel = (h) => { if (h && out[out.length - 1]?.place?.id !== h.id) out.push({ type: 'hotel', place: h, date: null }); };
+  // A stop that IS this hotel (added to the route from the hotel card) already marks it: don't add a duplicate pin next to it.
+  const isIt = (w, h) => !!w && ((w.type === 'hotel' && w.place.id === h.id) || (w.type === 'stop' && w.stop.placeId === h.id));
+  const pushHotel = (h, next) => { if (h && !isIt(out[out.length - 1], h) && !isIt(next, h)) out.push({ type: 'hotel', place: h, date: null }); };
   if (arr) out.push({ type: 'airport', flight: a, query: a.to, date: aDay });
   for (const d of days) {
     const ds = numbered.filter((w) => w.date === d);
     const isArr = arr && d === aDay, isRet = ret && d === rDay;
-    if (ds.length || isArr || isRet) pushHotel(hotelFor(hs, d, isArr && !isRet ? 'evening' : 'morning'));
+    if (ds.length || isArr || isRet) pushHotel(hotelFor(hs, d, isArr && !isRet ? 'evening' : 'morning'), ds[0]);
     out.push(...ds);
     if (ds.length && !isRet) pushHotel(hotelFor(hs, d, 'evening'));
   }
@@ -180,3 +182,9 @@ export function sortTrips(trips, mode, locale = 'en') {
     return (da && da.localeCompare(db)) || ts(b) - ts(a);
   });
 }
+
+// Document attachments that belong to one card: the item itself plus the saved place it was created from.
+export const attsFor = (kind, id, placeId) => [`${kind}:${id}`, ...(kind === 'stops' && placeId ? [`places:${placeId}`] : [])];
+export const docsForMany = (docs, atts) => (docs || []).filter((d) => atts.includes(d.attachedTo));
+export const fmtDMY = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
+export const fmtDMYHM = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(v || ''); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : fmtDMY(v); };

@@ -168,3 +168,22 @@ test('routeWaypoints with hotels: stay dates decide where each day starts and en
   assert.deepEqual(routeWaypoints(stops.slice(0, 1), [], 'all', [base]).map(name), ['B', 'a', 'B']);
   assert.deepEqual(routeWaypoints(stops, [], 'all', []).map(name), ['a', 'b', 'c']);
 });
+
+import { attsFor, docsForMany, fmtDMY, fmtDMYHM } from '../js/lib.js';
+test('dates are dd/MM/yyyy', () => {
+  assert.equal(fmtDMY('2026-12-30'), '30/12/2026');
+  assert.equal(fmtDMYHM('2027-01-04T07:05'), '04/01/2027 07:05');
+  assert.equal(fmtDMY(''), '');
+});
+test('docs of the saved place also show on the stop created from it', () => {
+  assert.deepEqual(attsFor('stops', 's1', 'p9'), ['stops:s1', 'places:p9']);
+  assert.deepEqual(attsFor('places', 'p9'), ['places:p9']);
+  const docs = [{ id: 1, attachedTo: 'places:p9' }, { id: 2, attachedTo: 'stops:s1' }, { id: 3, attachedTo: 'places:other' }];
+  assert.deepEqual(docsForMany(docs, attsFor('stops', 's1', 'p9')).map((d) => d.id), [1, 2]);
+});
+test('a stop that is the hotel does not get a duplicate hotel pin', () => {
+  const name = (w) => (w.type === 'hotel' ? 'H' : w.stop.id);
+  const h = { id: 'P', lat: 5, lon: 5, checkIn: '2027-01-01', checkOut: '2027-01-05' };
+  const stops = [{ id: 's', date: '2027-01-02', time: '08:00', lat: 5, lon: 5, placeId: 'P' }, { id: 't', date: '2027-01-02', time: '10:00', lat: 6, lon: 6 }];
+  assert.deepEqual(routeWaypoints(stops, [], 'all', [h]).map(name), ['s', 't', 'H']);
+});
