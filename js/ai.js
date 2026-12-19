@@ -1,3 +1,4 @@
+import { cleanForSpeech } from './lib.js';
 // AI helper. The key lives only in this device's localStorage and is sent only to the chosen provider.
 export const PROVIDERS = {
   claude: { label: 'Claude (Anthropic)', model: 'claude-haiku-5-5' },
@@ -45,15 +46,20 @@ export async function askAI(prompt, lang, key, provider = 'claude') {
 }
 
 // Speak text with a voice matching the language. Returns false if the device has no such voice.
-export function speak(text, ttsLang) {
+let speakId = 0;
+export const isSpeaking = () => 'speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending);
+export function stopSpeaking() { speakId++; if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+export function speak(text, ttsLang, onEnd) {
   if (!('speechSynthesis' in window)) return false;
   const base = ttsLang.split('-')[0];
   const voice = speechSynthesis.getVoices().find((v) => v.lang === ttsLang) ||
     speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(base));
   if (!voice) return false;
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
+  const id = ++speakId;
+  const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
   u.voice = voice; u.lang = voice.lang;
+  u.onend = u.onerror = () => { if (id === speakId && onEnd) onEnd(); };
   speechSynthesis.speak(u);
   return true;
 }

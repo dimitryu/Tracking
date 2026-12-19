@@ -73,6 +73,11 @@ test('route is grouped by day with day numbers and unscheduled group', async () 
   assert.match(app().textContent, /ללא תאריך/);
   assert.match(app().textContent, /09:00/);
 });
+test('route tab: map day selector, visited toggle for guide', async () => {
+  app().querySelector('[data-v="route"]').click(); await tick();
+  assert.ok(app().querySelector('select[data-map="day"]'), 'map day selector');
+  assert.ok(app().querySelector('[data-act="visit"]'), 'visited button');
+});
 test('place cards have details/listen icons and add-to-route (guide)', async () => {
   app().querySelector('[data-v="restaurants"]').click(); await tick();
   assert.ok(app().querySelector('[data-act="explain"][data-kind="places"]'));

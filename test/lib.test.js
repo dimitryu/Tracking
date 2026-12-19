@@ -114,3 +114,28 @@ test('telHref keeps only dialable characters', () => {
   assert.equal(telHref('+39 (06) 123-456'), 'tel:+3906123456');
   assert.equal(telHref('javascript:alert(1)'), 'tel:1');
 });
+
+import { cleanForSpeech, coords, routeWaypoints, mapDays } from '../js/lib.js';
+test('cleanForSpeech strips markdown/symbols/links/emoji', () => {
+  const t = cleanForSpeech('## כותרת\n* **מסעדה** טובה\n- [אתר](https://x.com) 🍝\n1. שלב `code` _נטוי_');
+  assert.ok(!/[*#_`\[\]]/.test(t) && !/http|🍝/.test(t), t);
+  assert.match(t, /מסעדה טובה/);
+  assert.match(t, /אתר/);
+});
+test('coords: empty string is not a coordinate', () => {
+  assert.equal(coords({ lat: '', lon: '' }), null);
+  assert.deepEqual(coords({ lat: '41.9', lon: 12.5 }), [41.9, 12.5]);
+  assert.equal(coords({}), null);
+});
+test('routeWaypoints: airports bracket the trip, day mode filters', () => {
+  const stops = [
+    { id: 'a', date: '2027-01-02', time: '10:00', lat: 1, lon: 1 }, { id: 'b', date: '2027-01-01', time: '09:00', lat: 2, lon: 2 },
+    { id: 'c', date: '2027-01-02', lat: '', lon: '' }];
+  const fl = [{ direction: 'outbound', from: 'TLV', to: 'FCO', arriveAt: '2027-01-01T07:00' }, { direction: 'return', from: 'FCO', to: 'TLV', departAt: '2027-01-02T20:00' }];
+  const all = routeWaypoints(stops, fl, 'all');
+  assert.deepEqual(all.map((w) => w.type === 'airport' ? w.query : w.stop.id), ['FCO', 'b', 'a', 'FCO']);
+  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-01').map((w) => w.type === 'airport' ? 'air' : w.stop.id), ['air', 'b']);
+  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-02').map((w) => w.type === 'airport' ? 'air' : w.stop.id), ['a', 'air']);
+  assert.deepEqual(mapDays(stops, fl), ['2027-01-01', '2027-01-02']);
+  assert.deepEqual(routeWaypoints(stops, [], 'all').map((w) => w.stop.id), ['b', 'a']);
+});

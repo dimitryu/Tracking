@@ -1,9 +1,9 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, parsePhones, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto } from './photo.js';
 import { geocode } from './geo.js';
-import { askAI, speak, PROVIDERS } from './ai.js';
+import { askAI, speak, stopSpeaking, PROVIDERS } from './ai.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -13,7 +13,7 @@ const TS = firebase.firestore.Timestamp;
 const S = {
   user: null, lang: localStorage.getItem('lang') || 'he', view: 'loading', prev: 'home',
   trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [], flights: [], docs: [], docsUnsub: null, docsRole: null,
-  tab: 'route', unsubs: [], homeUnsub: null, map: null,
+  tab: 'route', speaking: null, mapDay: 'all', mapTok: 0, unsubs: [], homeUnsub: null, map: null,
 };
 const tr = (k) => t(S.lang, k);
 const uid = () => S.user.uid;
@@ -39,6 +39,7 @@ function render() { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(d
 function openForm(title, fields, values = {}) {
   return new Promise((resolve) => {
     const d = $('#dlg');
+    if (d.open) { d.onclose = null; d.close(); }
     const inputs = fields.map((f) => {
       const v = esc(values[f.k]);
       let el;
@@ -55,6 +56,7 @@ function openForm(title, fields, values = {}) {
 }
 function showHtml(html) {
   const d = $('#dlg');
+  if (d.open) { d.onclose = null; d.close(); }
   d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:14px"><button class="btn sec" value="close">${tr('close')}</button></div></form>`;
   d.onclose = null; d.returnValue = ''; d.showModal();
 }
@@ -321,13 +323,32 @@ async function explain(kind, id) {
   const a = await placeDetails(it);
   if (a) showText(it.name, a, true);
 }
+// One voice at a time; tapping the same button again stops it.
+function paintSpeaking() {
+  document.querySelectorAll('[data-act="briefing"],[data-act="listen"]').forEach((b) => {
+    const key = b.dataset.act === 'briefing' ? 'briefing' : `listen:${b.dataset.kind}:${b.dataset.id}`;
+    if (b.dataset.orig === undefined) b.dataset.orig = b.innerHTML;
+    b.innerHTML = key === S.speaking ? (b.dataset.act === 'briefing' ? `⏹ ${tr('stop')}` : '⏹') : b.dataset.orig;
+  });
+}
+const stopTalking = () => { stopSpeaking(); S.speaking = null; paintSpeaking(); };
+function talk(key, text, title) {
+  S.speaking = key;
+  const ok = speak(text, ttsLang(S.lang), () => { if (S.speaking === key) { S.speaking = null; paintSpeaking(); } });
+  if (!ok) { S.speaking = null; toast(tr('no_voice')); showText(title, text, false); }
+  paintSpeaking();
+}
 async function listen(kind, id) {
+  const key = `listen:${kind}:${id}`;
+  if (S.speaking === key) { stopTalking(); return; }
   const it = listFor(kind).find((x) => x.id === id);
   if (!it) return;
   if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance('')); // unlock audio inside the tap (iOS)
+  S.speaking = key; paintSpeaking();
   const a = await placeDetails(it);
-  if (!a) return;
-  if (!speak(a, ttsLang(S.lang))) { toast(tr('no_voice')); showText(it.name, a, false); }
+  if (S.speaking !== key) return; // stopped while loading
+  if (!a) { S.speaking = null; paintSpeaking(); return; }
+  talk(key, a, it.name);
 }
 async function addToRoute(id) {
   const p = S.places.find((x) => x.id === id);
@@ -347,6 +368,7 @@ async function askTripAI() {
   runAI(ctx + '\nQuestion: ' + v.q, tr('ask_ai'));
 }
 function briefing() {
+  if (S.speaking === 'briefing') { stopTalking(); return; }
   const parts = [`${tr('day_brief')}: ${S.trip.name}.`];
   if ((S.trip.countries || []).length) parts.push(`${tr('countries')}: ${S.trip.countries.join(', ')}.`);
   let n = 0;
@@ -355,7 +377,7 @@ function briefing() {
     g.items.forEach((s) => parts.push(`${tr('stop_n')} ${++n}: ${s.name}. ${[s.time, s.address, s.notes].filter(Boolean).join('. ')}`));
   });
   const text = parts.join('\n');
-  if (!speak(text, ttsLang(S.lang))) { toast(tr('no_voice')); showText(tr('briefing'), text, false); }
+  talk('briefing', text, tr('briefing'));
 }
 
 /* ---------- documents (stored in Firestore as base64, max 700 KB each) ---------- */
@@ -484,13 +506,14 @@ const attKey = (kind, id) => `${kind}:${id}`;
 const docBtn = (kind, id) => { const n = docsFor(S.docs, attKey(kind, id)).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
 function itemCard(kind, it, idx) {
   const g = isGuide();
-  const href = (isFinite(it.lat) && isFinite(it.lon))
-    ? `https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lon}`
+  const cc = coords(it);
+  const href = cc
+    ? `https://www.google.com/maps/dir/?api=1&destination=${cc[0]},${cc[1]}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([it.name, it.address, it.city, it.country].filter(Boolean).join(' '))}`;
   const btn = (act, label, cls = '', title = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="${kind}" data-id="${it.id}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${label}</button>`;
   const photo = typeof it.photo === 'string' && it.photo.startsWith('https://') ? `<img class="photo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(it.photo)}">` : '';
   const rich = kind === 'stops' || kind === 'places';
-  return `<div class="card">${photo}<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}</h3>
+  return `<div class="card">${photo}<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${kind === 'stops' && it.time ? ` <span class="muted">· ${esc(it.time)}</span>` : ''}${kind === 'stops' && it.visited ? ` <span class="chip done">✓ ${tr('visited')}</span>` : ''}</h3>
     ${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
@@ -500,7 +523,7 @@ function itemCard(kind, it, idx) {
       ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}
       ${g && kind === 'places' ? (S.stops.some((x) => x.placeId === it.id) ? `<span class="chip">✓ ${tr('in_route')}</span>` : `<button class="btn sm" data-act="toRoute" data-id="${it.id}">＋ ${tr('add_to_route')}</button>`) : ''}
       ${g ? btn('edit', tr('edit'), 'sec') + btn('del', tr('delete'), 'danger') : ''}
-      ${g && kind === 'stops' ? btn('up', '↑', 'sec') + btn('down', '↓', 'sec') : ''}
+      ${g && kind === 'stops' ? btn('visit', it.visited ? '↩ ' + tr('unmark_visited') : '✓ ' + tr('mark_visited'), it.visited ? 'sec' : '') + btn('up', '↑', 'sec') + btn('down', '↓', 'sec') : ''}
     </div></div>`;
 }
 function flightCard(f) {
@@ -517,7 +540,7 @@ function tabContent() {
     let n = -1;
     const body = S.stops.length ? groupByDay(S.stops).map((grp) =>
       `<h4 style="margin:16px 0 0;color:var(--brand)">${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')}</h4>` + grp.items.map((s) => itemCard('stops', s, ++n)).join('')).join('') : `<p class="muted">${tr('empty')}</p>`;
-    return `<div id="map"></div>${body}${add('stops')}`;
+    return `${mapBlock()}${body}${add('stops')}`;
   }
   if (S.tab === 'flights') {
     const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
@@ -555,19 +578,96 @@ function viewSettings() {
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
     <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
-function initMap() {
+async function toggleVisited(id) {
+  const it = S.stops.find((x) => x.id === id);
+  if (!it) return;
+  try { await db.doc(`trips/${S.tripId}/stops/${id}`).update({ visited: !it.visited }); } catch { toast(tr('error')); return; }
+  const d = $('#dlg'); if (d.open) { d.onclose = null; d.close(); }
+}
+/* ---------- route map ---------- */
+const AIR_RE = /airport|аэропорт|נמל|שדה/i;
+function mapBlock() {
+  const days = mapDays(S.stops, S.flights);
+  if (!S.stops.some(coords) && !S.flights.length) return '';
+  if (S.mapDay !== 'all' && !days.includes(S.mapDay)) S.mapDay = 'all';
+  const opts = [`<option value="all" ${S.mapDay === 'all' ? 'selected' : ''}>🗺 ${tr('whole_trip')}</option>`]
+    .concat(days.map((d) => `<option value="${d}" ${S.mapDay === d ? 'selected' : ''}>${esc(dayLabel(d))}</option>`));
+  return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select><a id="gmaps" class="btn sm sec" target="_blank" rel="noopener" hidden>${tr('open_gmaps')}</a></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
+}
+async function airportPos(q) {
+  let c; try { c = JSON.parse(localStorage.getItem('geo.air') || '{}'); } catch { c = {}; }
+  const key = String(q).trim().toLowerCase();
+  if (c[key]) return c[key];
+  const g = await geocode(AIR_RE.test(q) ? q : q + ' airport', 'en');
+  if (!g) return null;
+  c[key] = [g.lat, g.lon];
+  try { localStorage.setItem('geo.air', JSON.stringify(c)); } catch { /* ignore */ }
+  return c[key];
+}
+const routeCache = new Map();
+async function roadRoute(pts) {
+  if (pts.length < 2 || pts.length > 60) return null;
+  const key = pts.map((p) => p.join(',')).join(';');
+  if (routeCache.has(key)) return routeCache.get(key);
+  let r = null;
+  try {
+    const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${pts.map((p) => p[1] + ',' + p[0]).join(';')}?overview=false&steps=true&geometries=geojson`);
+    const j = await res.json();
+    if (j.code === 'Ok') r = j.routes[0].legs.map((l) => ({ dist: l.distance, dur: l.duration, line: l.steps.flatMap((st) => st.geometry.coordinates).map(([x, y]) => [y, x]) }));
+  } catch { /* offline or service down: straight lines are used */ }
+  routeCache.set(key, r);
+  return r;
+}
+const fmtDur = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} ${tr('hours_short')}` : `${m} ${tr('min_short')}`; };
+function openPoint(w) {
+  if (w.type === 'stop') showHtml(itemCard('stops', w.stop, w.n - 1));
+  else showHtml(flightCard(w.flight));
+}
+async function initMap() {
+  const tok = ++S.mapTok;
   const el = $('#map');
   if (S.map) { S.map.remove(); S.map = null; }
   if (!el || typeof L === 'undefined') return;
-  const all = sortedStops();
-  const pts = all.filter((s) => isFinite(s.lat) && isFinite(s.lon));
-  if (!pts.length) { el.style.display = 'none'; return; }
+  const sum = $('#mapsum'), legend = $('#legend'), gm = $('#gmaps');
+  const wps = routeWaypoints(S.stops, S.flights, S.mapDay);
+  if (sum) sum.textContent = '…';
+  for (const w of wps) {
+    if (w.type === 'airport') w.pos = await airportPos(w.query);
+    else w.pos = coords(w.stop);
+    if (tok !== S.mapTok) return;
+  }
+  const pts = wps.filter((w) => w.pos);
+  if (!pts.length) { el.style.display = 'none'; if (sum) sum.textContent = tr('map_empty'); return; }
+  el.style.display = '';
+  const dates = mapDays(S.stops, S.flights);
+  const colorOf = (w) => (S.mapDay !== 'all' ? DAY_COLORS[0] : w.date ? DAY_COLORS[Math.max(0, dates.indexOf(w.date)) % DAY_COLORS.length] : '#6b7280');
   S.map = L.map(el, { scrollWheelZoom: false });
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(S.map);
-  const ll = pts.map((s) => [s.lat, s.lon]);
-  pts.forEach((s) => L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: `<span class="num">${all.indexOf(s) + 1}</span>`, iconSize: [26, 26] }) }).addTo(S.map).bindPopup(esc(s.name)));
-  if (ll.length > 1) L.polyline(ll, { color: '#0e7c86', weight: 3, dashArray: '6 6' }).addTo(S.map);
-  S.map.fitBounds(ll, { padding: [30, 30], maxZoom: 14 });
+  const ll = pts.map((w) => w.pos);
+  const legs = await roadRoute(ll);
+  if (tok !== S.mapTok) return;
+  pts.forEach((w, i) => {
+    if (i === 0) return;
+    const prev = pts[i - 1];
+    const color = w.type === 'airport' ? colorOf(prev) : colorOf(w);
+    const line = legs?.[i - 1]?.line || [prev.pos, w.pos];
+    L.polyline(line, { color, weight: 5, opacity: 0.85, dashArray: legs ? null : '6 8' }).addTo(S.map);
+  });
+  pts.forEach((w) => {
+    const c = colorOf(w);
+    const html = w.type === 'airport' ? `<span class="pin air">✈</span>` : w.stop.visited ? `<span class="pin done">✓</span>` : `<span class="pin" style="background:${c}">${w.n}</span>`;
+    const name = w.type === 'airport' ? `✈ ${esc(w.query)}` : esc(w.stop.name);
+    L.marker(w.pos, { icon: L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] }), title: w.type === 'airport' ? w.query : w.stop.name })
+      .addTo(S.map).on('click', () => openPoint(w)).bindTooltip(name);
+  });
+  S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
+  if (legs) {
+    const km = legs.reduce((a, l) => a + l.dist, 0) / 1000, dur = legs.reduce((a, l) => a + l.dur, 0);
+    if (sum) sum.textContent = `🚗 ${km.toFixed(km < 10 ? 1 : 0)} ${tr('km')} · ${fmtDur(dur)} · ${pts.length} ${tr('points')}`;
+  } else if (sum) sum.textContent = `${pts.length} ${tr('points')}`;
+  const doneChip = pts.some((w) => w.stop?.visited) ? `<span class="chip done">✓ ${tr('visited')}</span>` : '';
+  if (legend) legend.innerHTML = doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
+  if (gm) { gm.href = 'https://www.google.com/maps/dir/' + ll.slice(0, 20).map((p) => p.join(',')).join('/'); gm.hidden = ll.length < 2; }
 }
 function draw() {
   applyLang();
@@ -575,6 +675,7 @@ function draw() {
   const v = S.view;
   app.innerHTML = v === 'login' ? viewLogin() : v === 'home' ? viewHome() : v === 'trip' ? viewTrip() : v === 'settings' ? viewSettings() : `<p class="muted" style="text-align:center;margin-top:40vh">${tr('loading')}</p>`;
   if (v === 'trip' && S.tab === 'route') initMap();
+  paintSpeaking();
   $('#ver').textContent = 'v' + APP_VERSION;
 }
 
@@ -595,7 +696,7 @@ document.addEventListener('click', (e) => {
     back: () => { S.view = S.prev === 'trip' && S.tripId ? 'trip' : 'home'; render(); },
     tab: () => { S.tab = v; render(); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
-    up: () => moveStop(id, -1), down: () => moveStop(id, 1),
+    visit: () => toggleVisited(id), up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(kind === 'trip' ? 'trip' : attKey(kind, id)), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
     leaveTrip: leaveThisTrip, delTrip: deleteTrip,
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
@@ -606,6 +707,7 @@ document.addEventListener('click', (e) => {
   if (run) run();
 });
 document.addEventListener('change', (e) => {
+  if (e.target.dataset?.map === 'day') { S.mapDay = e.target.value; initMap(); return; }
   const k = e.target.dataset?.set;
   if (!k) return;
   if (k === 'lang') { S.lang = e.target.value; localStorage.setItem('lang', S.lang); render(); }

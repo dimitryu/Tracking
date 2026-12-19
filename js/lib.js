@@ -85,3 +85,56 @@ export function parsePhones(value) {
   }).filter((p) => /\d/.test(p.number));
 }
 export const telHref = (n) => 'tel:' + String(n).replace(/[^\d+*#]/g, '');
+
+// Text for the voice briefing: drop markdown, links, emoji and symbols so the voice reads it like a guide.
+export function cleanForSpeech(text) {
+  const lines = String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '')
+    .split(/\n+/)
+    .map((l) => l.replace(/^\s{0,3}#{1,6}\s*/, '').replace(/^\s*[-*•+]\s+/, '').replace(/^\s*>\s?/, '')
+      .replace(/[*_~`#>|]+/g, '').replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  return lines.map((l) => (/[.!?:;,…]$/.test(l) ? l : l + '.')).join(' ');
+}
+
+// [lat, lon] of a stop, or null. (An empty string is NOT a coordinate.)
+export function coords(s) {
+  if (!s || s.lat === '' || s.lon === '' || s.lat == null || s.lon == null) return null;
+  const la = Number(s.lat), lo = Number(s.lon);
+  return Number.isFinite(la) && Number.isFinite(lo) ? [la, lo] : null;
+}
+
+export const DAY_COLORS = ['#0e7c86', '#e4572e', '#7b4bd1', '#2e9e4f', '#d6a100', '#c43d8b', '#3b6fd4', '#8a5a2b'];
+
+// Days that appear on the map: stop dates plus the arrival / return-flight days.
+export function mapDays(stops, flights) {
+  const set = new Set(stops.map((s) => s.date).filter(Boolean));
+  const a = arrivalFlight(flights), r = returnFlight(flights);
+  if (a?.arriveAt) set.add(a.arriveAt.slice(0, 10));
+  if (r?.departAt) set.add(r.departAt.slice(0, 10));
+  return [...set].sort();
+}
+// Last outbound flight (its destination airport is where the trip starts); first return flight (its origin is where it ends).
+export const arrivalFlight = (flights) => [...(flights || [])].filter((f) => f.direction === 'outbound' && f.to)
+  .sort((x, y) => (x.arriveAt || '').localeCompare(y.arriveAt || '')).pop() || null;
+export const returnFlight = (flights) => [...(flights || [])].filter((f) => f.direction === 'return' && f.from)
+  .sort((x, y) => (x.departAt || '9').localeCompare(y.departAt || '9'))[0] || null;
+
+// Ordered waypoints for a day ('all' = whole trip): airport arrival -> stops -> airport departure.
+export function routeWaypoints(stops, flights, day = 'all') {
+  const out = [];
+  const a = arrivalFlight(flights), r = returnFlight(flights);
+  const aDay = a?.arriveAt ? a.arriveAt.slice(0, 10) : null;
+  const rDay = r?.departAt ? r.departAt.slice(0, 10) : null;
+  if (a && (day === 'all' || day === aDay)) out.push({ type: 'airport', flight: a, query: a.to, date: aDay });
+  const sorted = sortStops(stops);
+  sorted.forEach((s, i) => {
+    if ((day === 'all' || s.date === day) && coords(s)) out.push({ type: 'stop', stop: s, n: i + 1, date: s.date || null });
+  });
+  if (r && (day === 'all' || day === rDay)) out.push({ type: 'airport', flight: r, query: r.from, date: rDay, ending: true });
+  return out;
+}
