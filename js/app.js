@@ -916,8 +916,20 @@ async function initMap() {
   const dates = mapDays(S.stops, S.flights);
   const colorOf = (w) => (S.mapDay !== 'all' ? DAY_COLORS[0] : w.date ? DAY_COLORS[Math.max(0, dates.indexOf(w.date)) % DAY_COLORS.length] : '#6b7280');
   S.map = L.map(el, { scrollWheelZoom: false });
-  // Esri World Street Map labels places in English/Latin whatever the UI language is (CARTO now needs an API key).
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Tiles &copy; Esri' }).addTo(S.map);
+  // Several base maps (no API keys). Esri streets label places in English; OSM shows the most objects (local-language names).
+  const esri = (svc) => `https://server.arcgisonline.com/ArcGIS/rest/services/${svc}/MapServer/tile/{z}/{y}/{x}`;
+  const bases = {
+    [tr('map_en')]: L.tileLayer(esri('World_Street_Map'), { maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
+    [tr('map_detail')]: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }),
+    [tr('map_sat')]: L.layerGroup([
+      L.tileLayer(esri('World_Imagery'), { maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
+      L.tileLayer(esri('Reference/World_Boundaries_and_Places'), { maxZoom: 19 })]),
+  };
+  const names = Object.keys(bases);
+  let pick = ''; try { pick = localStorage.getItem('mapBase') || ''; } catch { /* ignore */ }
+  bases[names.includes(pick) ? pick : names[0]].addTo(S.map);
+  L.control.layers(bases, null, { position: 'topright', collapsed: true }).addTo(S.map);
+  S.map.on('baselayerchange', (e) => { try { localStorage.setItem('mapBase', e.name); } catch { /* ignore */ } });
   const ll = pts.map((w) => w.pos);
   const legs = await roadRoute(ll);
   if (tok !== S.mapTok) return;
