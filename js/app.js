@@ -65,7 +65,7 @@ function wireDateFields(root) {
     sync();
   });
 }
-function openForm(title, fields, values = {}) {
+function openForm(title, fields, values = {}, okLabel) {
   return new Promise((resolve) => {
     const d = $('#dlg');
     if (d.open) { d.onclose = null; d.close(); }
@@ -86,7 +86,7 @@ function openForm(title, fields, values = {}) {
       else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.step ? `step="${f.step}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
     }).join('');
-    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
+    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${okLabel || tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
     wireDateFields(d);
     d.returnValue = '';
     d.onclose = () => {
@@ -893,7 +893,7 @@ async function buildDay() {
   const v = await openForm(tr('build_day'), [
     { k: 'date', label: tr('date'), type: 'date', required: true, min: S.trip.startDate, max: S.trip.endDate },
     { k: 'prefs', label: tr('plan_prefs'), type: 'textarea' },
-  ], { date: S.mapDay !== 'all' ? S.mapDay : days[0] || S.trip.startDate || '' });
+  ], { date: S.mapDay !== 'all' ? S.mapDay : days[0] || S.trip.startDate || '' }, tr('calc_route'));
   if (!v) return;
   const date = v.date;
   const dayAll = sortStops(S.stops.filter((x) => x.date === date || !x.date));
