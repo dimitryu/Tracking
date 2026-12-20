@@ -399,6 +399,30 @@ async function moveStop(id, dir) {
 
 /* ---------- AI + voice ---------- */
 const aiKey = () => localStorage.getItem('ai.key') || '';
+const gKey = () => localStorage.getItem('gmaps.key') || '';
+// Google Maps as the base map (official JS API + the GoogleMutant Leaflet plugin, so our route, pins and cards stay as they are).
+let googleReady = null, googleBad = false;
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = () => no(new Error(src)); document.head.appendChild(s); }); }
+function loadGoogle(key) {
+  if (googleReady) return googleReady;
+  window.gm_authFailure = () => { googleBad = true; toast(tr('gmaps_key_bad')); initMap(); };
+  googleReady = loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=en&loading=async`)
+    .then(() => loadScript('https://cdn.jsdelivr.net/npm/leaflet.gridlayer.googlemutant@0.14.1/dist/Leaflet.GoogleMutant.js'))
+    .catch(() => { googleReady = null; throw new Error('google'); });
+  return googleReady;
+}
+// Google Maps directions links take at most 11 points (origin + 9 waypoints + destination): longer routes are split into parts that share the joint point.
+function gmapsLinks(ll) {
+  const out = [];
+  for (let i = 0; i < ll.length - 1; i += 10) {
+    const part = ll.slice(i, i + 11);
+    if (part.length < 2) break;
+    const f = (p) => p.map((n) => Number(n).toFixed(6)).join(',');
+    const wp = part.slice(1, -1).map(f).join('|');
+    out.push(`https://www.google.com/maps/dir/?api=1&origin=${f(part[0])}&destination=${f(part[part.length - 1])}${wp ? '&waypoints=' + encodeURIComponent(wp) : ''}&travelmode=driving`);
+  }
+  return out;
+}
 const aiProvider = () => localStorage.getItem('ai.provider') || 'claude';
 async function runAI(prompt, title, speakable = true) {
   if (!aiKey()) { toast(tr('ai_need_key')); return; }
@@ -713,6 +737,7 @@ function viewSettings() {
     <label>${tr('ai_provider')}</label><select data-set="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${aiProvider() === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select>
     <label>${tr('ai_key')}</label><input data-set="key" type="password" autocomplete="off" value="${esc(aiKey())}" dir="ltr">
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
+    <div class="card"><label>${tr('gmaps_key')}</label><input data-set="gkey" type="password" autocomplete="off" value="${esc(gKey())}" dir="ltr"><p class="muted">${tr('gmaps_key_hint')}</p></div>
     <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
 async function toggleVisited(kind, id) {
@@ -822,7 +847,7 @@ function mapBlock() {
   if (S.mapDay !== 'all' && !days.includes(S.mapDay)) S.mapDay = 'all';
   const opts = [`<option value="all" ${S.mapDay === 'all' ? 'selected' : ''}>🗺 ${tr('whole_trip')}</option>`]
     .concat(days.map((d) => `<option value="${d}" ${S.mapDay === d ? 'selected' : ''}>${esc(dayLabel(d))}</option>`));
-  return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select><a id="gmaps" class="btn sm sec" target="_blank" rel="noopener" hidden>${tr('open_gmaps')}</a></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
+  return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select><span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
 async function airportPos(q) {
   let c; try { c = JSON.parse(localStorage.getItem('geo.air') || '{}'); } catch { c = {}; }
@@ -918,7 +943,11 @@ async function initMap() {
   S.map = L.map(el, { scrollWheelZoom: false });
   // Several base maps (no API keys). Esri streets label places in English; OSM shows the most objects (local-language names).
   const esri = (svc) => `https://server.arcgisonline.com/ArcGIS/rest/services/${svc}/MapServer/tile/{z}/{y}/{x}`;
+  let gOk = false;
+  if (gKey() && !googleBad) { try { await loadGoogle(gKey()); gOk = !!L.gridLayer?.googleMutant && !googleBad; } catch { gOk = false; } }
+  if (tok !== S.mapTok) return;
   const bases = {
+    ...(gOk ? { [tr('map_google')]: L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 21 }), [tr('map_google_sat')]: L.gridLayer.googleMutant({ type: 'hybrid', maxZoom: 21 }) } : {}),
     [tr('map_en')]: L.tileLayer(esri('World_Street_Map'), { maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
     [tr('map_detail')]: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }),
     [tr('map_sat')]: L.layerGroup([
@@ -959,7 +988,11 @@ async function initMap() {
   const doneChip = pts.some((w) => w.stop?.visited) ? `<span class="chip done">✓ ${tr('visited')}</span>` : '';
   const hint = S.places.length ? `<div class="muted" style="width:100%;margin-top:4px">${tr('map_places_hint')}</div>` : '';
   if (legend) legend.innerHTML = hint + doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
-  if (gm) { gm.href = 'https://www.google.com/maps/dir/' + ll.slice(0, 20).map((p) => p.join(',')).join('/'); gm.hidden = ll.length < 2; }
+  if (gm) {
+    const links = gmapsLinks(ll);
+    gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">${tr('open_gmaps')}${links.length > 1 ? ` ${i + 1}/${links.length}` : ''}</a>`).join(' ');
+    gm.hidden = !links.length;
+  }
 }
 function draw() {
   applyLang();
@@ -1008,6 +1041,7 @@ document.addEventListener('change', (e) => {
   if (k === 'sort') { S.sort = e.target.value; localStorage.setItem('tripSort', S.sort); render(); }
   if (k === 'provider') localStorage.setItem('ai.provider', e.target.value);
   if (k === 'key') localStorage.setItem('ai.key', e.target.value.trim());
+  if (k === 'gkey') { localStorage.setItem('gmaps.key', e.target.value.trim()); toast(tr('gmaps_key_saved')); }
 });
 document.addEventListener('error', (e) => { if (e.target.classList?.contains('photo') || e.target.classList?.contains('cover')) e.target.style.display = 'none'; }, true);
 addEventListener('online', render); addEventListener('offline', render);

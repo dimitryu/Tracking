@@ -1,7 +1,7 @@
-const CACHE = 'trips-v1.7.8'; // keep equal to js/version.js (checked by a test)
+const CACHE = 'trips-v1.8.0'; // keep equal to js/version.js (checked by a test)
 const SHELL = ['./', 'index.html', 'manifest.json', 'js/app.js', 'js/lib.js', 'js/i18n.js', 'js/geo.js', 'js/photo.js', 'js/version.js', 'js/ai.js', 'js/firebase-config.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 // Live data / auth / AI calls must never be served from this cache.
-const BYPASS = /(firestore\.googleapis\.com|identitytoolkit|securetoken|googleapis\.com\/identitytoolkit|nominatim|router\.project-osrm\.org|wikipedia\.org\/w\/api|commons\.wikimedia\.org\/w\/api|api\.microlink\.io|api\.anthropic\.com|api\.openai\.com|generativelanguage|accounts\.google\.com|firebaseapp\.com\/__\/auth)/;
+const BYPASS = /(firestore\.googleapis\.com|identitytoolkit|securetoken|googleapis\.com\/identitytoolkit|nominatim|router\.project-osrm\.org|wikipedia\.org\/w\/api|commons\.wikimedia\.org\/w\/api|api\.microlink\.io|api\.anthropic\.com|api\.openai\.com|generativelanguage|accounts\.google\.com|maps\.googleapis\.com|maps\.gstatic\.com|mts[0-9]?\.googleapis\.com|khms[0-9]?\.google\.com|firebaseapp\.com\/__\/auth)/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
