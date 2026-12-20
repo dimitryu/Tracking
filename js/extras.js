@@ -282,7 +282,7 @@ export function createExtras(c) {
   const savedKey = () => 'offline.saved.' + S.tripId;
   function openOffline() {
     const at = Number(localStorage.getItem(savedKey()) || 0);
-    c.showHtml(`<h3>📥 ${tr('offline_title')}</h3><p class="muted">${tr('offline_hint')}</p><p>${at ? tr('offline_last') + ': ' + esc(new Date(at).toLocaleString()) : tr('offline_never')}</p>
+    c.showHtml(`<h3>📥 ${tr('offline_title')}</h3><p class="muted">${tr('offline_hint')}</p><p>${at ? tr('offline_last') + ': ' + esc(new Date(at).toLocaleString('en-GB', { hour12: false, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : tr('offline_never')}</p>
       <div class="row"><button type="button" class="btn" id="offgo">${tr('offline_save')}</button></div><p id="offst" class="muted"></p>`);
     $('#offgo').onclick = saveOffline;
   }
