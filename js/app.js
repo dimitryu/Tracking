@@ -88,6 +88,7 @@ function openForm(title, fields, values = {}, okLabel) {
     }).join('');
     d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${okLabel || tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
     wireDateFields(d);
+    d.querySelectorAll('textarea').forEach((ta) => { const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 4, window.innerHeight * 0.6) + 'px'; }; ta.addEventListener('input', fit); setTimeout(fit, 30); });
     d.returnValue = '';
     d.onclose = () => {
       if (d.returnValue !== 'ok') { resolve(null); return; }
@@ -807,7 +808,8 @@ function flightCard(f) {
 }
 function tabContent() {
   const g = isGuide();
-  const add = (kind) => (g ? `<button class="btn" data-act="add" data-kind="${kind}">+ ${tr(kind === 'stops' ? 'add_stop' : 'add')}</button>` : `<p class="muted">${tr('readonly')}</p>`);
+  const addBtn = (kind, label) => `<button class="btn sm" data-act="add" data-kind="${kind}">+ ${label || tr(kind === 'stops' ? 'add_stop' : 'add')}</button>`;
+  const add = (kind, label) => (g ? `<div class="row addtop">${addBtn(kind, label)}</div>` : `<p class="muted">${tr('readonly')}</p>`);
   if (S.tab === 'expenses') return X.expensesView();
   if (S.tab === 'route') {
     let n = -1;
@@ -821,22 +823,21 @@ function tabContent() {
       `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span> ${X.wxHtml(grp.date)}</h4></summary>`
         + (arrF && grp.date === aDay ? airRow(arrF, true) : '') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + (retF && grp.date === rDay ? airRow(retF, false) : '') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
-    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div>${S.stops.length ? `<div class="row" style="margin:0"><button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button></div>` : ''}${body}${add('stops')}</div>`;
+    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div>${S.stops.length || g ? `<div class="row addtop">${g ? addBtn('stops') : ''}${S.stops.length ? `<button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : ''}</div>` : ''}${body}</div>`;
   }
   if (S.tab === 'flights') {
     const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
-    return (fl.length ? fl.map(flightCard).join('') : `<p class="muted">${tr('empty')}</p>`) + (g ? `<button class="btn" data-act="add" data-kind="flights">+ ${tr('add_flight')}</button>` : `<p class="muted">${tr('readonly')}</p>`);
+    return add('flights', tr('add_flight')) + (fl.length ? fl.map(flightCard).join('') : `<p class="muted">${tr('empty')}</p>`);
   }
   if (TYPE_OF_TAB[S.tab]) {
     const items = S.places.filter((p) => p.type === TYPE_OF_TAB[S.tab]);
-    return (items.length ? items.map((p) => itemCard('places', p)).join('') : `<p class="muted">${tr('empty')}</p>`) + add('places');
+    return add('places') + (items.length ? items.map((p) => itemCard('places', p)).join('') : `<p class="muted">${tr('empty')}</p>`);
   }
   if (S.tab === 'contacts') {
-    return (S.contacts.length ? S.contacts.map((c) => itemCard('contacts', c)).join('') : `<p class="muted">${tr('empty')}</p>`) + add('contacts');
+    return add('contacts') + (S.contacts.length ? S.contacts.map((c) => itemCard('contacts', c)).join('') : `<p class="muted">${tr('empty')}</p>`);
   }
   if (S.tab === 'docs') {
-    return `<p class="muted">${tr('docs_private')}</p>` + (S.docs.length ? S.docs.map((d) => docRow(d, true)).join('') : `<p class="muted">${tr('empty')}</p>`) +
-      `<button class="btn" data-act="docs" data-kind="trip" data-id="trip">📎 ${tr('upload')}</button>`;
+    return `<div class="row addtop"><button class="btn sm" data-act="docs" data-kind="trip" data-id="trip">📎 ${tr('upload')}</button></div><p class="muted">${tr('docs_private')}</p>` + (S.docs.length ? S.docs.map((d) => docRow(d, true)).join('') : `<p class="muted">${tr('empty')}</p>`);
   }
   const rows = S.members.map((m) => `<div class="card"><div class="row"><div style="flex:1"><h3>${esc(m.name || m.uid)}</h3><span class="chip">${tr(m.role)}</span></div>
     ${g && m.uid !== uid() ? `<button class="btn sm sec" data-act="role" data-uid="${m.uid}" data-role="${m.role === 'guide' ? 'traveler' : 'guide'}">${tr(m.role === 'guide' ? 'make_traveler' : 'make_guide')}</button><button class="btn sm danger" data-act="rmMember" data-uid="${m.uid}">${tr('remove')}</button>` : ''}</div></div>`).join('');
