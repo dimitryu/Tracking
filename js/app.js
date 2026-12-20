@@ -400,13 +400,19 @@ async function moveStop(id, dir) {
 /* ---------- AI + voice ---------- */
 const aiKey = () => localStorage.getItem('ai.key') || '';
 const gKey = () => localStorage.getItem('gmaps.key') || '';
+function saveGKey(v) {
+  const k = String(v || '').trim();
+  if (k === gKey()) return;
+  localStorage.setItem('gmaps.key', k); googleBad = false; googleReady = null;
+  toast(tr('gmaps_key_saved'));
+}
 // Google Maps as the base map (official JS API + the GoogleMutant Leaflet plugin, so our route, pins and cards stay as they are).
 let googleReady = null, googleBad = false;
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = true; s.onload = ok; s.onerror = () => no(new Error(src)); document.head.appendChild(s); }); }
 function loadGoogle(key) {
   if (googleReady) return googleReady;
   window.gm_authFailure = () => { googleBad = true; toast(tr('gmaps_key_bad')); initMap(); };
-  googleReady = loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=en&loading=async`)
+  googleReady = loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=en&v=quarterly`)
     .then(() => loadScript('https://cdn.jsdelivr.net/npm/leaflet.gridlayer.googlemutant@0.14.1/dist/Leaflet.GoogleMutant.js'))
     .catch(() => { googleReady = null; throw new Error('google'); });
   return googleReady;
@@ -944,7 +950,10 @@ async function initMap() {
   // Several base maps (no API keys). Esri streets label places in English; OSM shows the most objects (local-language names).
   const esri = (svc) => `https://server.arcgisonline.com/ArcGIS/rest/services/${svc}/MapServer/tile/{z}/{y}/{x}`;
   let gOk = false;
-  if (gKey() && !googleBad) { try { await loadGoogle(gKey()); gOk = !!L.gridLayer?.googleMutant && !googleBad; } catch { gOk = false; } }
+  if (gKey() && !googleBad) {
+    try { await loadGoogle(gKey()); gOk = !!(L.gridLayer?.googleMutant && window.google?.maps?.Map) && !googleBad; if (!gOk && !googleBad) toast(tr('gmaps_load_fail')); }
+    catch { gOk = false; toast(tr('gmaps_load_fail')); }
+  }
   if (tok !== S.mapTok) return;
   const bases = {
     ...(gOk ? { [tr('map_google')]: L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 21 }), [tr('map_google_sat')]: L.gridLayer.googleMutant({ type: 'hybrid', maxZoom: 21 }) } : {}),
@@ -986,8 +995,9 @@ async function initMap() {
   } else if (sum) sum.textContent = pts.length < 2 ? tr('map_need_two') : `${pts.length} ${tr('points')}`;
   if (sum && missing.length) sum.textContent += ` · ⚠ ${tr('airport_unknown')}: ${missing.join(', ')}`;
   const doneChip = pts.some((w) => w.stop?.visited) ? `<span class="chip done">✓ ${tr('visited')}</span>` : '';
+  const gHint = !gKey() ? `<div class="muted" style="width:100%">${tr('gmaps_none')}</div>` : '';
   const hint = S.places.length ? `<div class="muted" style="width:100%;margin-top:4px">${tr('map_places_hint')}</div>` : '';
-  if (legend) legend.innerHTML = hint + doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
+  if (legend) legend.innerHTML = gHint + hint + doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
   if (gm) {
     const links = gmapsLinks(ll);
     gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">${tr('open_gmaps')}${links.length > 1 ? ` ${i + 1}/${links.length}` : ''}</a>`).join(' ');
@@ -1033,6 +1043,7 @@ document.addEventListener('click', (e) => {
   }[act];
   if (run) run();
 });
+document.addEventListener('input', (e) => { if (e.target.dataset?.set === 'gkey') saveGKey(e.target.value); });
 document.addEventListener('change', (e) => {
   if (e.target.dataset?.map === 'day') { S.mapDay = e.target.value; initMap(); return; }
   const k = e.target.dataset?.set;
@@ -1041,7 +1052,7 @@ document.addEventListener('change', (e) => {
   if (k === 'sort') { S.sort = e.target.value; localStorage.setItem('tripSort', S.sort); render(); }
   if (k === 'provider') localStorage.setItem('ai.provider', e.target.value);
   if (k === 'key') localStorage.setItem('ai.key', e.target.value.trim());
-  if (k === 'gkey') { localStorage.setItem('gmaps.key', e.target.value.trim()); toast(tr('gmaps_key_saved')); }
+  if (k === 'gkey') saveGKey(e.target.value);
 });
 document.addEventListener('error', (e) => { if (e.target.classList?.contains('photo') || e.target.classList?.contains('cover')) e.target.style.display = 'none'; }, true);
 addEventListener('online', render); addEventListener('offline', render);
