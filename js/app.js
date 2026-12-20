@@ -752,7 +752,7 @@ function viewSettings() {
     <label>${tr('ai_key')}</label><input data-set="key" type="password" autocomplete="off" value="${esc(aiKey())}" dir="ltr">
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
     <div class="card"><label>${tr('gmaps_key')}</label><input data-set="gkey" type="password" autocomplete="off" value="${esc(gKey())}" dir="ltr"><p class="muted">${tr('gmaps_key_hint')}</p></div>
-    <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
+    <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn sec" data-act="forceUpdate">⟳ ${tr('update_app')}</button></p><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
 async function toggleVisited(kind, id) {
   const it = listFor(kind).find((x) => x.id === id);
@@ -1029,6 +1029,11 @@ document.addEventListener('click', (e) => {
     back: () => { S.view = S.prev === 'trip' && S.tripId ? 'trip' : 'home'; render(); },
     tab: () => { S.tab = v; render(); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
+    forceUpdate: async () => {
+      toast(tr('loading'));
+      try { (await navigator.serviceWorker?.getRegistrations?.() || []).forEach((r) => r.unregister()); (await caches.keys()).forEach((k) => caches.delete(k)); } catch { /* ignore */ }
+      setTimeout(() => location.reload(), 600);
+    },
     toggleAll: () => { if (S.openStops.size) S.openStops.clear(); else S.stops.forEach((x) => S.openStops.add(x.id)); render(); },
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
