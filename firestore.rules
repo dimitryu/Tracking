@@ -59,6 +59,27 @@ service cloud.firestore {
         allow delete: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
       }
 
+      // Announcements: any member may post (as themselves); the author or a guide may delete.
+      match /messages/{id} {
+        allow read: if isMember(tripId);
+        allow create: if isMember(tripId) && request.resource.data.uid == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() <= 300;
+        allow update: if false;
+        allow delete: if isGuide(tripId) || (isMember(tripId) && resource.data.uid == request.auth.uid);
+      }
+      // Shared expenses: any member adds; the creator or a guide removes.
+      match /expenses/{id} {
+        allow read: if isMember(tripId);
+        allow create: if isMember(tripId) && request.resource.data.createdBy == request.auth.uid;
+        allow update: if false;
+        allow delete: if isGuide(tripId) || (isMember(tripId) && resource.data.createdBy == request.auth.uid);
+      }
+      // Live location: everyone in the trip sees it, but each person writes only their own.
+      match /locations/{uid} {
+        allow read: if isMember(tripId);
+        allow write: if isMember(tripId) && request.auth.uid == uid;
+      }
+
       match /{coll}/{id} {
         allow read: if isMember(tripId) && coll in ['stops', 'places', 'contacts', 'flights'];
         allow write: if isGuide(tripId) && coll in ['stops', 'places', 'contacts', 'flights'];

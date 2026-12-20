@@ -63,6 +63,7 @@ export function speak(text, ttsLang, onEnd) {
   const id = ++speakId;
   const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
   u.voice = voice; u.lang = voice.lang;
+  try { u.pitch = Number(localStorage.getItem('tts.pitch')) || 1; } catch { /* ignore */ }
   u.onend = u.onerror = () => { if (id === speakId && onEnd) onEnd(); };
   speechSynthesis.speak(u);
   return true;

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/lib.test.js test/smoke.test.js",
+    "test": "node --test test/lib.test.js test/extras.test.js test/smoke.test.js",
     "test:rules": "firebase emulators:exec --only firestore --project rules-test \"node --test test/rules.test.js\""
   },
   "devDependencies": {

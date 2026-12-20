@@ -3,6 +3,7 @@ import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, IN
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
 import { geocode, geocodeAirport } from './geo.js';
+import { createExtras, CURRENCIES } from './extras.js';
 import { askAI, speak, stopSpeaking, PROVIDERS } from './ai.js';
 
 const $ = (s) => document.querySelector(s);
@@ -46,21 +47,27 @@ function openForm(title, fields, values = {}) {
       let el;
       if (f.type === 'textarea') el = `<textarea name="${f.k}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}>${v}</textarea>`;
       else if (f.type === 'select') el = `<select name="${f.k}">${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${values[f.k] === val ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+      else if (f.type === 'checks') el = `<div class="checks">${f.options.map(([val, lab]) => `<label class="chk"><input type="checkbox" name="${f.k}__${esc(val)}" ${(values[f.k] || []).includes(val) ? 'checked' : ''}> ${esc(lab)}</label>`).join('')}</div>`;
       else if (f.list) el = `<input name="${f.k}" list="dl_${f.k}" value="${v}" autocomplete="off" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}><datalist id="dl_${f.k}">${f.list.map((o) => `<option value="${esc(o)}"></option>`).join('')}</datalist>`;
-      else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
+      else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.step ? `step="${f.step}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
     }).join('');
     d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
     d.returnValue = '';
-    d.onclose = () => resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData(d.querySelector('form'))) : null);
-    d.showModal();
+    d.onclose = () => {
+      if (d.returnValue !== 'ok') { resolve(null); return; }
+      const fd = new FormData(d.querySelector('form')), o = Object.fromEntries(fd);
+      fields.filter((f) => f.type === 'checks').forEach((f) => { o[f.k] = f.options.map((x) => x[0]).filter((val) => fd.has(`${f.k}__${val}`)); });
+      resolve(o);
+    };
+    d.showModal(); trackDlg();
   });
 }
 function showHtml(html) {
   const d = $('#dlg');
   if (d.open) { d.onclose = null; d.close(); }
   d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:14px"><button class="btn sec" value="close">${tr('close')}</button></div></form>`;
-  d.onclose = null; d.returnValue = ''; d.showModal();
+  d.onclose = null; d.returnValue = ''; d.showModal(); trackDlg();
 }
 function showText(title, text, speakIt = true) {
   showHtml(`<h3>${esc(title)}</h3><p style="white-space:pre-wrap">${esc(text)}</p>${speakIt ? `<button type="button" class="btn sm" id="dlg-speak">🔊 ${tr('briefing')}</button>` : ''}`);
@@ -124,11 +131,12 @@ function openTrip(id) {
     listen(tripRef.collection('places'), 'places'),
     listen(tripRef.collection('contacts'), 'contacts'),
     listen(tripRef.collection('flights'), 'flights'),
+    ...X.listen(tripRef),
   ];
   render();
 }
 function leaveTrip() {
-  S.unsubs.forEach((u) => u()); S.unsubs = [];
+  S.unsubs.forEach((u) => u()); S.unsubs = []; X.reset();
   if (S.docsUnsub) S.docsUnsub(); S.docsUnsub = null; S.docsRole = null; S.docs = [];
   S.tripId = null; S.trip = null; S.members = []; S.stops = []; S.places = []; S.contacts = []; S.flights = [];
 }
@@ -584,8 +592,9 @@ async function viewDoc(id) {
   const meta = S.docs.find((d) => d.id === id);
   if (!meta) return;
   try {
-    const snap = await db.doc(`trips/${S.tripId}/docfiles/${id}`).get();
-    const bytes = Uint8Array.from(atob(snap.data().data), (c) => c.charCodeAt(0));
+    let b64;
+    try { b64 = (await db.doc(`trips/${S.tripId}/docfiles/${id}`).get()).data().data; X.cacheDoc(S.tripId, id, meta, b64); } catch (err) { b64 = await X.cachedDoc(S.tripId, id); if (!b64) throw err; }
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const safe = SAFE_MIME.test(meta.mime || ''); // never render anything but images/PDF inline
     const url = URL.createObjectURL(new Blob([bytes], { type: safe ? meta.mime : 'application/octet-stream' }));
     showHtml(`<h3>${esc(meta.name)}</h3>${safe && meta.mime.startsWith('image/') ? `<img src="${url}" alt="" style="max-width:100%;border-radius:12px">` : ''}
@@ -688,9 +697,9 @@ async function loadCovers() {
   };
   await Promise.all([worker(), worker(), worker()]);
 }
-const TAB_ICON = { route: '🧭', flights: '✈️', restaurants: '🍽', attractions: '🎯', hotels: '🏨', contacts: '📞', docs: '📄', members: '👥' };
+const TAB_ICON = { expenses: '💸', route: '🧭', flights: '✈️', restaurants: '🍽', attractions: '🎯', hotels: '🏨', contacts: '📞', docs: '📄', members: '👥' };
 const NAV_MAIN = ['route', 'restaurants', 'attractions', 'hotels'];
-const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
+const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members', 'expenses'];
 const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
 const linkTo = (u) => { const x = safeUrl(u); return x ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(new URL(x).hostname)}</a>` : esc(u); };
 const telTo = (p) => parsePhones(p).map((x) => `<div>${x.label ? `<span class="muted">${esc(x.label)}: </span>` : ''}<a href="${telHref(x.number)}" dir="ltr">${esc(x.number)}</a></div>`).join('');
@@ -740,6 +749,7 @@ function flightCard(f) {
 function tabContent() {
   const g = isGuide();
   const add = (kind) => (g ? `<button class="btn" data-act="add" data-kind="${kind}">+ ${tr(kind === 'stops' ? 'add_stop' : 'add')}</button>` : `<p class="muted">${tr('readonly')}</p>`);
+  if (S.tab === 'expenses') return X.expensesView();
   if (S.tab === 'route') {
     let n = -1;
     const arrF = arrivalFlight(S.flights), retF = returnFlight(S.flights);
@@ -749,7 +759,7 @@ function tabContent() {
     groups.sort((x, y) => (x.date || '9').localeCompare(y.date || '9'));
     const airRow = (f, arriving) => `<div class="card air"><b>✈ ${esc(airportLabel(arriving ? f.to : f.from))}</b><div class="muted">${tr(arriving ? 'arrives' : 'departs')} ${esc(fmtDateTime(arriving ? f.arriveAt : f.departAt))}${f.number ? ' · ' + esc(f.number) : ''}</div></div>`;
     const body = groups.length ? groups.map((grp) =>
-      `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span></h4></summary>`
+      `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span> ${X.wxHtml(grp.date)}</h4></summary>`
         + (arrF && grp.date === aDay ? airRow(arrF, true) : '') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + (retF && grp.date === rDay ? airRow(retF, false) : '') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
     return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div>${S.stops.length ? `<div class="row" style="margin:0"><button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button></div>` : ''}${body}${add('stops')}</div>`;
@@ -777,9 +787,9 @@ function tabContent() {
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
   if (!AIRPORTS) loadAirports().then((l) => { if (l && S.view === 'trip') render(); });
-  return header(S.trip.name, 'home') + banner() +
+  return header(S.trip.name, 'home') + banner() + X.msgBar() +
     `<div class="tripmeta"><div class="tm-info">${chips(S.trip.countries)}${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
-      <div class="tm-act"><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
+      <div class="tm-act"><button class="ibtn" data-act="openMessages" title="${tr('messages')}" aria-label="${tr('messages')}">📣</button><button class="ibtn" data-act="shareLocation" title="${tr('my_location')}" aria-label="${tr('my_location')}">📍</button><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
     ` + tabContent() + `<nav class="bnav">${NAV_MAIN.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}"><i>${TAB_ICON[x]}</i><span>${tr(x)}</span></button>`).join('')}<button data-act="moreMenu" class="${NAV_MAIN.includes(S.tab) ? '' : 'on'}"><i>⋯</i><span>${tr('more')}</span></button></nav>`;
 }
 const FONT_SCALE = { s: 0.9, m: 1, l: 1.15 };
@@ -791,7 +801,10 @@ function voiceSelect() {
   const vs = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(base));
   if (!vs.length) return `<p class="muted">${tr('no_voice')}</p>`;
   const cur = localStorage.getItem('tts.voice.' + base) || '';
-  return `<div class="row"><select data-set="voice"><option value="">${tr('voice_auto')}</option>${vs.map((v) => `<option value="${esc(v.voiceURI)}" ${cur === v.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('')}</select><button type="button" class="btn sec" data-act="testVoice" style="flex:none">▶</button></div>`;
+  const gen = (v) => (/female|woman|zira|hazel|susan|samantha|karen|carmit|yelda|milena|tatyana|katya|irina|victoria|ava |allison|moira|tessa|fiona|joana|ioana|google.*(he|ru)/i.test(v.name) ? '♀ ' : /\bmale\b|david|mark|james|asaf|pavel|yuri|dmitri|maxim|ivan|daniel|george|alex|oliver/i.test(v.name) ? '♂ ' : '');
+  const tone = localStorage.getItem('tts.pitch') || '1';
+  return `<div class="row"><select data-set="voice"><option value="">${tr('voice_auto')}</option>${vs.map((v) => `<option value="${esc(v.voiceURI)}" ${cur === v.voiceURI ? 'selected' : ''}>${gen(v)}${esc(v.name)}</option>`).join('')}</select><button type="button" class="btn sec" data-act="testVoice" style="flex:none">▶</button></div>
+    <label>${tr('voice_tone')}</label><div class="seg">${[['0.75', tr('tone_deep')], ['1', tr('tone_normal')], ['1.3', tr('tone_high')]].map(([c, n]) => `<button type="button" data-act="voiceTone" data-v="${c}" class="${tone === c ? 'on' : ''}">${n}</button>`).join('')}</div><p class="muted">${tr('voice_hint')}</p>`;
 }
 function viewSettings() {
   return header(tr('settings'), 'back') + `<div class="card">
@@ -802,6 +815,7 @@ function viewSettings() {
     <label>${tr('ai_key')}</label><input data-set="key" type="password" autocomplete="off" value="${esc(aiKey())}" dir="ltr">
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
     <div class="card"><label>${tr('gmaps_key')}</label><input data-set="gkey" type="password" autocomplete="off" value="${esc(gKey())}" dir="ltr"><div class="row" style="margin-top:12px"><button class="btn sec" data-act="testGKey">${tr('test_key')}</button></div><p class="muted">${tr('gmaps_key_hint')}</p></div>
+    <div class="card"><label>📡 ${tr('live_loc')}</label><div class="seg">${[['1', tr('on')], ['0', tr('off')]].map(([c, n]) => `<button type="button" data-act="toggleLive" data-v="${c}" class="${(X.liveOn() ? '1' : '0') === c ? 'on' : ''}">${n}</button>`).join('')}</div><p class="muted">${tr('live_loc_hint')}</p></div>
     <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn sec" data-act="forceUpdate">⟳ ${tr('update_app')}</button></p><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
 async function toggleVisited(kind, id) {
@@ -1039,7 +1053,7 @@ async function initMap() {
     L.marker(w.pos, { icon: L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] }), title: w.type === 'airport' ? w.query : w.type === 'hotel' ? w.place.name : w.stop.name })
       .addTo(S.map).on('click', () => openPoint(w)).bindTooltip(name);
   });
-  S.map.invalidateSize();
+  S.map.invalidateSize(); X.paintLocs();
   const spread = Math.max(...ll.map((p) => Math.abs(p[0] - ll[0][0]) + Math.abs(p[1] - ll[0][1])));
   if (spread < 0.0005) S.map.setView(ll[0], 15); else S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
   // Google draws in its own hidden map: whenever our container changes size it must be told, or its tiles slide away from our pins.
@@ -1069,15 +1083,72 @@ async function initMap() {
 }
 function draw() {
   applyLang();
+  syncHistory(); trackDlg();
   const app = $('#app');
   const v = S.view;
   app.innerHTML = v === 'login' ? viewLogin() : v === 'home' ? viewHome() : v === 'trip' ? viewTrip() : v === 'settings' ? viewSettings() : `<p class="muted" style="text-align:center;margin-top:40vh">${tr('loading')}</p>`;
   if (v === 'trip') syncLinkedOnce();
   if (v === 'trip' && S.tab === 'route') initMap();
   paintSpeaking();
+  X.ensureLive(); X.ensureWeather();
   if (v === 'home') loadCovers();
   $('#ver').textContent = 'v' + APP_VERSION;
 }
+
+/* ---------- own list for every <select>: native pickers ignore the text-size setting ---------- */
+const modals = []; let skipPop = 0;
+function pushModal(closer) { modals.push(closer); try { history.pushState({ modal: 1 }, ''); } catch { /* ignore */ } }
+function modalDone(closer) { const i = modals.indexOf(closer); if (i < 0) return; modals.splice(i, 1); skipPop++; try { history.back(); } catch { skipPop--; } }
+function openPicker(sel) {
+  if (document.querySelector('.pickdlg')) return;
+  const dlg = document.createElement('dialog'); dlg.className = 'pickdlg';
+  const opts = [...sel.options];
+  dlg.innerHTML = `<div class="plist">${opts.map((o, i) => `<button type="button" data-i="${i}" class="${o.selected ? 'on' : ''}" ${o.disabled ? 'disabled' : ''}>${esc(o.textContent)}</button>`).join('')}</div>`;
+  document.body.appendChild(dlg);
+  const closer = () => { try { dlg.close(); } catch { dlg.removeAttribute('open'); } dlg.remove(); };
+  dlg.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-i]');
+    if (b) { sel.selectedIndex = Number(b.dataset.i); sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (b || e.target === dlg) { closer(); modalDone(closer); }
+  });
+  try { dlg.showModal(); } catch { dlg.setAttribute('open', ''); }
+  pushModal(closer);
+  dlg.querySelector('.on')?.scrollIntoView({ block: 'center' });
+}
+let tMoved = false;
+document.addEventListener('mousedown', (e) => { const el = e.target.closest?.('select'); if (el && !el.disabled && !el.multiple) { e.preventDefault(); openPicker(el); } }, true);
+document.addEventListener('touchstart', () => { tMoved = false; }, { passive: true, capture: true });
+document.addEventListener('touchmove', () => { tMoved = true; }, { passive: true, capture: true });
+document.addEventListener('touchend', (e) => { const el = e.target.closest?.('select'); if (el && !el.disabled && !el.multiple && !tMoved) { e.preventDefault(); openPicker(el); } }, { passive: false, capture: true });
+
+/* ---------- phone Back button: go to the previous screen instead of leaving the app ---------- */
+let lastNav = null, dlgOpen = false;
+const navKey = () => `${S.view}|${S.tripId || ''}|${S.view === 'trip' ? S.tab : ''}`;
+function syncHistory() {
+  if (S.view === 'loading' || S.view === 'login') { lastNav = null; return; }
+  const k = navKey(), st = { v: S.view, id: S.tripId, tab: S.tab, k };
+  try { if (lastNav === null) history.replaceState(st, ''); else if (k !== lastNav) history.pushState(st, ''); } catch { /* ignore */ }
+  lastNav = k;
+}
+function trackDlg() {
+  const d = $('#dlg');
+  if (dlgOpen || !d.open) return;
+  dlgOpen = true;
+  const closer = () => { dlgOpen = false; try { d.close(); } catch { d.removeAttribute('open'); } };
+  d._closer = closer; pushModal(closer);
+}
+$('#dlg').addEventListener('close', () => setTimeout(() => { const d = $('#dlg'); if (!d.open && dlgOpen) { dlgOpen = false; modalDone(d._closer); } }, 0));
+addEventListener('popstate', (e) => {
+  if (skipPop > 0) { skipPop--; return; }
+  if (modals.length) { modals.pop()(); return; }
+  const st = e.state; if (!st || !st.v) return;
+  lastNav = st.k;
+  if (st.v === 'trip') { if (S.tripId !== st.id) openTrip(st.id); S.view = 'trip'; S.tab = st.tab; render(); }
+  else if (st.v === 'home') { if (S.view !== 'home') goHome(); }
+  else if (st.v === 'settings') { S.view = 'settings'; render(); }
+});
+
+const X = createExtras({ S, db, FV, tr, esc, toast, showHtml, openForm, render, uid, isGuide, myRole, coords, fmtDate, loadAirports });
 
 /* ---------- events ---------- */
 document.addEventListener('click', (e) => {
@@ -1086,6 +1157,7 @@ document.addEventListener('click', (e) => {
   const { act, id, kind, v, uid: u, role } = el.dataset;
   if (el.tagName === 'A' && act === 'lang') e.preventDefault();
   const run = {
+    ...X.acts,
     login: signIn,
     logout: () => { leaveTrip(); auth.signOut(); },
     lang: () => { S.lang = v; localStorage.setItem('lang', v); render(); },
@@ -1095,7 +1167,7 @@ document.addEventListener('click', (e) => {
     settings: () => { S.prev = S.view; S.view = 'settings'; render(); },
     back: () => { S.view = S.prev === 'trip' && S.tripId ? 'trip' : 'home'; render(); },
     tab: () => { const d = $('#dlg'); if (d.open) { d.onclose = null; try { d.close(); } catch { d.removeAttribute('open'); } } S.tab = v; render(); },
-    moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}</div>`),
+    moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}<button type="button" class="btn sec" data-act="openConverter"><i>💱</i> ${tr('converter')}</button><button type="button" class="btn sec" data-act="openOffline"><i>📥</i> ${tr('offline_title')}</button></div>`),
     pickDay: () => { S.mapDay = v; $('#daymenu')?.setAttribute('hidden', ''); const b = $('#daybtn'); if (b) b.firstChild.textContent = v === 'all' ? tr('whole_trip') : dayLabel(v); initMap(); },
     dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
@@ -1119,6 +1191,7 @@ document.addEventListener('click', (e) => {
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
     testGKey,
+    voiceTone: () => { localStorage.setItem('tts.pitch', v); render(); setTimeout(() => { stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); }, 80); },
     fontSize: () => { localStorage.setItem('fontSize', v); applyFont(); render(); },
     testVoice: () => { stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); },
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
