@@ -943,6 +943,7 @@ async function addPlaceMarkers(tok, wps) {
 async function initMap() {
   const tok = ++S.mapTok;
   const el = $('#map');
+  if (S.ro) { S.ro.disconnect(); S.ro = null; }
   if (S.map) { S.map.remove(); S.map = null; }
   if (!el || typeof L === 'undefined') return;
   const sum = $('#mapsum'), legend = $('#legend'), gm = $('#gmaps');
@@ -984,7 +985,8 @@ async function initMap() {
   }
   if (tok !== S.mapTok) return;
   // Google Maps when a key works; otherwise the free Esri street map (English labels). Nothing else to choose.
-  if (gOk) L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 21 }).addTo(S.map);
+  let gLayer = null;
+  if (gOk) gLayer = L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 21 }).addTo(S.map);
   else L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Tiles &copy; Esri' }).addTo(S.map);
   const ll = pts.map((w) => w.pos);
   const legs = await roadRoute(ll);
@@ -1006,6 +1008,17 @@ async function initMap() {
   S.map.invalidateSize();
   const spread = Math.max(...ll.map((p) => Math.abs(p[0] - ll[0][0]) + Math.abs(p[1] - ll[0][1])));
   if (spread < 0.0005) S.map.setView(ll[0], 15); else S.map.fitBounds(ll, { padding: [34, 34], maxZoom: 15 });
+  // Google draws in its own hidden map: whenever our container changes size it must be told, or its tiles slide away from our pins.
+  const sync = () => {
+    if (!S.map) return;
+    S.map.invalidateSize();
+    try { if (gLayer?._mutant && window.google?.maps) { google.maps.event.trigger(gLayer._mutant, 'resize'); gLayer._update(); } } catch { /* ignore */ }
+  };
+  if (gLayer) {
+    sync(); [150, 600, 1500].forEach((t) => setTimeout(sync, t));
+    gLayer.once('spawned', () => setTimeout(sync, 80));
+    if (window.ResizeObserver) { S.ro = new ResizeObserver(sync); S.ro.observe(el); }
+  }
   addPlaceMarkers(tok, wps);
   if (legs) {
     const km = legs.reduce((a, l) => a + l.dist, 0) / 1000, dur = legs.reduce((a, l) => a + l.dur, 0);
