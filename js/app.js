@@ -689,7 +689,7 @@ async function loadCovers() {
   await Promise.all([worker(), worker(), worker()]);
 }
 const TAB_ICON = { route: '🧭', flights: '✈️', restaurants: '🍽', attractions: '🎯', hotels: '🏨', contacts: '📞', docs: '📄', members: '👥' };
-const NAV_MAIN = ['route', 'flights', 'hotels'];
+const NAV_MAIN = ['route', 'restaurants', 'attractions', 'hotels'];
 const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
 const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
 const linkTo = (u) => { const x = safeUrl(u); return x ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(new URL(x).hostname)}</a>` : esc(u); };
@@ -782,9 +782,22 @@ function viewTrip() {
       <div class="tm-act"><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
     ` + tabContent() + `<nav class="bnav">${NAV_MAIN.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}"><i>${TAB_ICON[x]}</i><span>${tr(x)}</span></button>`).join('')}<button data-act="moreMenu" class="${NAV_MAIN.includes(S.tab) ? '' : 'on'}"><i>⋯</i><span>${tr('more')}</span></button></nav>`;
 }
+const FONT_SCALE = { s: 0.9, m: 1, l: 1.15 };
+const fontSize = () => localStorage.getItem('fontSize') || 'm';
+const applyFont = () => { document.documentElement.style.fontSize = 16 * (FONT_SCALE[fontSize()] || 1) + 'px'; };
+function voiceSelect() {
+  if (!('speechSynthesis' in window)) return `<p class="muted">${tr('no_voice')}</p>`;
+  const base = ttsLang(S.lang).split('-')[0];
+  const vs = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(base));
+  if (!vs.length) return `<p class="muted">${tr('no_voice')}</p>`;
+  const cur = localStorage.getItem('tts.voice.' + base) || '';
+  return `<div class="row"><select data-set="voice"><option value="">${tr('voice_auto')}</option>${vs.map((v) => `<option value="${esc(v.voiceURI)}" ${cur === v.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('')}</select><button type="button" class="btn sec" data-act="testVoice" style="flex:none">▶</button></div>`;
+}
 function viewSettings() {
   return header(tr('settings'), 'back') + `<div class="card">
     <label>${tr('language')}</label><div class="seg">${LANGS.map(([c, n]) => `<button type="button" data-act="lang" data-v="${c}" class="${S.lang === c ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <label>${tr('font_size')}</label><div class="seg">${[['s', tr('size_s')], ['m', tr('size_m')], ['l', tr('size_l')]].map(([c, n]) => `<button type="button" data-act="fontSize" data-v="${c}" class="${fontSize() === c ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <label>${tr('voice')}</label>${voiceSelect()}
     <label>${tr('ai_provider')}</label><select data-set="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${aiProvider() === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select>
     <label>${tr('ai_key')}</label><input data-set="key" type="password" autocomplete="off" value="${esc(aiKey())}" dir="ltr">
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
@@ -1106,6 +1119,8 @@ document.addEventListener('click', (e) => {
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
     testGKey,
+    fontSize: () => { localStorage.setItem('fontSize', v); applyFont(); render(); },
+    testVoice: () => { stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); },
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
   }[act];
   if (run) run();
@@ -1122,11 +1137,13 @@ document.addEventListener('change', (e) => {
   if (!k) return;
   if (k === 'lang') { S.lang = e.target.value; localStorage.setItem('lang', S.lang); render(); }
   if (k === 'sort') { S.sort = e.target.value; localStorage.setItem('tripSort', S.sort); render(); }
+  if (k === 'voice') { const b = ttsLang(S.lang).split('-')[0]; if (e.target.value) localStorage.setItem('tts.voice.' + b, e.target.value); else localStorage.removeItem('tts.voice.' + b); stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); }
   if (k === 'provider') localStorage.setItem('ai.provider', e.target.value);
   if (k === 'key') localStorage.setItem('ai.key', e.target.value.trim());
   if (k === 'gkey') saveGKey(e.target.value);
 });
 document.addEventListener('error', (e) => { if (e.target.classList?.contains('photo') || e.target.classList?.contains('cover')) e.target.style.display = 'none'; }, true);
 addEventListener('online', render); addEventListener('offline', render);
-if ('speechSynthesis' in window) speechSynthesis.getVoices();
+if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => { if (S.view === 'settings') render(); }; }
+applyFont();
 applyLang(); render();

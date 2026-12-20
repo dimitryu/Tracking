@@ -55,7 +55,8 @@ export function stopSpeaking() { speakId++; if ('speechSynthesis' in window) spe
 export function speak(text, ttsLang, onEnd) {
   if (!('speechSynthesis' in window)) return false;
   const base = ttsLang.split('-')[0];
-  const voice = speechSynthesis.getVoices().find((v) => v.lang === ttsLang) ||
+  let saved = null; try { saved = localStorage.getItem('tts.voice.' + base); } catch { /* ignore */ }
+  const voice = (saved && speechSynthesis.getVoices().find((v) => v.voiceURI === saved)) || speechSynthesis.getVoices().find((v) => v.lang === ttsLang) ||
     speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(base));
   if (!voice) return false;
   speechSynthesis.cancel();
