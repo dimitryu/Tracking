@@ -1064,8 +1064,15 @@ document.addEventListener('click', (e) => {
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     forceUpdate: async () => {
       toast(tr('loading'));
-      try { (await navigator.serviceWorker?.getRegistrations?.() || []).forEach((r) => r.unregister()); (await caches.keys()).forEach((k) => caches.delete(k)); } catch { /* ignore */ }
-      setTimeout(() => location.reload(), 600);
+      try {
+        // 1) drop the app's own cache and worker, 2) re-download every app file past the browser's HTTP cache, 3) reload
+        (await navigator.serviceWorker?.getRegistrations?.() || []).forEach((r) => r.unregister());
+        (await caches.keys()).forEach((k) => caches.delete(k));
+        const sw = await (await fetch('sw.js', { cache: 'reload' })).text();
+        const files = [...new Set([...sw.matchAll(/'((?:js\/[^']+|index\.html|manifest\.json))'/g)].map((m) => m[1]).concat(['index.html', 'sw.js']))];
+        await Promise.all(files.map((f) => fetch(f, { cache: 'reload' }).catch(() => null)));
+      } catch { /* reload anyway */ }
+      location.reload();
     },
     toggleAll: () => { if (S.openStops.size) S.openStops.clear(); else S.stops.forEach((x) => S.openStops.add(x.id)); render(); },
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
