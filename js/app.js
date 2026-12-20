@@ -267,11 +267,11 @@ const fieldsFor = (kind, type) => {
     f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from', { list: airportOptions(), ph: tr('airport_ph') }), f('to', 'to', { list: airportOptions(), ph: tr('airport_ph') }),
     f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
     f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
-  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+  if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   if (kind === 'places') return [f('name', 'stop_name', { required: true }),
     ...(type !== 'hotel' ? [f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' })] : []),
     ...(type === 'hotel' ? [f('checkIn', 'check_in', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('checkOut', 'check_out', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate })] : []),
-    f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 // Tries the exact address, then the place name, then just the city: a rough position beats no position.
@@ -376,7 +376,7 @@ async function refreshPhoto(kind, id) {
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
 async function addItem(kind) {
   if (kind === 'flights') await loadAirports();
-  const v = await openForm(tr('add'), fieldsFor(kind, TYPE_OF_TAB[S.tab]));
+  const v = await openForm(tr('add'), fieldsFor(kind, TYPE_OF_TAB[S.tab]), { country: (S.trip?.countries || [])[0] || '' });
   if (v && v.checkIn && v.checkOut && v.checkOut < v.checkIn) { toast(tr('check_out') + ' < ' + tr('check_in')); return; }
   if (v) saveItem(kind, null, v);
 }
@@ -429,6 +429,24 @@ function loadGoogle(key) {
     .then(() => loadScript('https://cdn.jsdelivr.net/npm/leaflet.gridlayer.googlemutant@0.14.1/dist/Leaflet.GoogleMutant.js'))
     .catch(() => { googleReady = null; throw new Error('google'); });
   return googleReady;
+}
+// Settings -> Test: loads Google Maps with the typed key in a hidden map and waits for tiles (ok) or an auth failure (bad key / API or billing off).
+async function testGKey() {
+  const key = gKey();
+  if (!key) { toast(tr('gmaps_none')); return; }
+  toast(tr('loading'));
+  try {
+    if (!window.google?.maps?.Map) { await loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&language=en&v=quarterly`); }
+  } catch { toast(tr('gmaps_load_fail')); return; }
+  const prevFail = window.gm_authFailure;
+  const res = await new Promise((done) => {
+    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;width:200px;height:200px'; document.body.appendChild(box);
+    const finish = (r) => { clearTimeout(t); box.remove(); window.gm_authFailure = prevFail; done(r); };
+    const t = setTimeout(() => finish(false), 8000);
+    window.gm_authFailure = () => finish(false);
+    try { const m = new google.maps.Map(box, { center: { lat: 41.7, lng: 44.8 }, zoom: 8 }); google.maps.event.addListenerOnce(m, 'tilesloaded', () => setTimeout(() => finish(true), 600)); } catch { finish(false); }
+  });
+  toast(res ? '✓ ' + tr('gmaps_key_ok') : tr('gmaps_key_bad'));
 }
 // Google Maps directions links take at most 11 points (origin + 9 waypoints + destination): longer routes are split into parts that share the joint point.
 function gmapsLinks(ll) {
@@ -630,7 +648,7 @@ function dayLabel(date) {
   const n = dayNumber(S.trip?.startDate, date);
   return (n ? `${tr('day_n')} ${n} · ` : '') + fmtDate(date);
 }
-const header = (title, back) => `<header class="top">${back ? `<button class="icon-btn" data-act="${back}" aria-label="${tr('back')}">${S.lang === 'he' ? '→' : '←'}</button>` : ''}<h1>${esc(title)}</h1><button class="icon-btn" data-act="settings" aria-label="${tr('settings')}">⚙</button></header>`;
+const header = (title, back) => `<header class="top">${back ? `<button class="icon-btn" data-act="${back}" aria-label="${tr('back')}">${S.lang === 'he' ? '→' : '←'}</button>` : ''}<h1>${esc(title)}</h1><button class="icon-btn" data-act="settings" aria-label="${tr('settings')}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>`;
 const banner = () => (navigator.onLine ? '' : `<div class="banner">${tr('offline')}</div>`);
 const chips = (arr) => (arr || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('');
 
@@ -670,6 +688,7 @@ async function loadCovers() {
   };
   await Promise.all([worker(), worker(), worker()]);
 }
+const TAB_ICON = { route: '🧭', flights: '✈️', restaurants: '🍽', attractions: '🎯', hotels: '🏨', contacts: '📞', docs: '📄', members: '👥' };
 const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
 const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
 const linkTo = (u) => { const x = safeUrl(u); return x ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(new URL(x).hostname)}</a>` : esc(u); };
@@ -760,15 +779,15 @@ function viewTrip() {
   return header(S.trip.name, 'home') + banner() +
     `<div class="tripmeta"><div class="tm-info">${chips(S.trip.countries)}${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
       <div class="tm-act"><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
-    <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}">${tr(x)}</button>`).join('')}</div>` + tabContent();
+    <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}"><i>${TAB_ICON[x]}</i><span>${tr(x)}</span></button>`).join('')}</div>` + tabContent();
 }
 function viewSettings() {
   return header(tr('settings'), 'back') + `<div class="card">
-    <label>${tr('language')}</label><select data-set="lang">${LANGS.map(([c, n]) => `<option value="${c}" ${S.lang === c ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label>${tr('language')}</label><div class="seg">${LANGS.map(([c, n]) => `<button type="button" data-act="lang" data-v="${c}" class="${S.lang === c ? 'on' : ''}">${n}</button>`).join('')}</div>
     <label>${tr('ai_provider')}</label><select data-set="provider">${Object.entries(PROVIDERS).map(([k, p]) => `<option value="${k}" ${aiProvider() === k ? 'selected' : ''}>${p.label}</option>`).join('')}</select>
     <label>${tr('ai_key')}</label><input data-set="key" type="password" autocomplete="off" value="${esc(aiKey())}" dir="ltr">
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
-    <div class="card"><label>${tr('gmaps_key')}</label><input data-set="gkey" type="password" autocomplete="off" value="${esc(gKey())}" dir="ltr"><p class="muted">${tr('gmaps_key_hint')}</p></div>
+    <div class="card"><label>${tr('gmaps_key')}</label><input data-set="gkey" type="password" autocomplete="off" value="${esc(gKey())}" dir="ltr"><div class="row" style="margin-top:12px"><button class="btn sec" data-act="testGKey">${tr('test_key')}</button></div><p class="muted">${tr('gmaps_key_hint')}</p></div>
     <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn sec" data-act="forceUpdate">⟳ ${tr('update_app')}</button></p><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
 async function toggleVisited(kind, id) {
@@ -876,7 +895,7 @@ function mapBlock(extra = '') {
   const days = mapDays(S.stops, S.flights);
   if (!S.stops.some(coords) && !S.flights.length) return '';
   if (S.mapDay !== 'all' && !days.includes(S.mapDay)) S.mapDay = 'all';
-  const opts = [`<option value="all" ${S.mapDay === 'all' ? 'selected' : ''}>🗺 ${tr('whole_trip')}</option>`]
+  const opts = [`<option value="all" ${S.mapDay === 'all' ? 'selected' : ''}>${tr('whole_trip')}</option>`]
     .concat(days.map((d) => `<option value="${d}" ${S.mapDay === d ? 'selected' : ''}>${esc(dayLabel(d))}</option>`));
   return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select>${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
@@ -1081,6 +1100,7 @@ document.addEventListener('click', (e) => {
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
+    testGKey,
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
   }[act];
   if (run) run();

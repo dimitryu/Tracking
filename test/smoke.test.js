@@ -116,11 +116,9 @@ test('flights tab shows flight card; guide sees cover button but no start-trip b
 });
 test('switching language changes UI and direction', async () => {
   document.querySelector('[data-act="settings"]').click(); await tick();
-  const sel = app().querySelector('[data-set="lang"]');
-  sel.value = 'ru'; sel.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
+  app().querySelector('[data-act="lang"][data-v="ru"]').click(); await tick();
   assert.equal(document.documentElement.dir, 'ltr');
   assert.match(app().textContent, /Настройки|Язык/);
-  const sel2 = app().querySelector('[data-set="lang"]');
-  sel2.value = 'en'; sel2.dispatchEvent(new window.Event('change', { bubbles: true })); await tick();
+  app().querySelector('[data-act="lang"][data-v="en"]').click(); await tick();
   assert.match(app().textContent, /Settings|Language/);
 });
