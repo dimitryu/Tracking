@@ -79,13 +79,12 @@ export function createExtras(c) {
   const seenKey = () => 'msg.seen.' + S.tripId;
   function msgBar() {
     const m = S.messages[0];
-    if (!m || m.uid === c.uid() || localStorage.getItem(seenKey()) === m.id) return '';
+    if (!m || localStorage.getItem(seenKey()) === m.id) return '';
     const ms = m.ts?.toMillis ? m.ts.toMillis() : Date.now();
     if (Date.now() - ms > 48 * 3600e3) return '';
-    return `<div class="msgbar"><div class="mb-t" data-act="openMessages"><b>📣 ${esc(m.name || '')}</b> <span class="muted">${esc(ago(m.ts))}</span><br>${esc(m.text)}</div><button class="ibtn" data-act="dismissMsg" aria-label="${tr('close')}">✕</button></div>`;
+    return `<div class="msgbar"><div class="mb-t" data-act="openMessages"><b>📣 ${esc(m.name || '')}</b> <span class="muted">${esc(ago(m.ts))}</span><br>${esc(m.text)}</div>${m.uid === c.uid() || c.isGuide() ? `<button class="ibtn" data-act="delMsg" data-id="${m.id}" aria-label="${tr('delete')}">🗑</button>` : ''}<button class="ibtn" data-act="dismissMsg" aria-label="${tr('close')}">✕</button></div>`;
   }
   function openMessages() {
-    if (S.messages[0]) localStorage.setItem(seenKey(), S.messages[0].id);
     const list = S.messages.map((m) => `<div class="card" style="margin:6px 0"><b>${esc(m.name || '')}</b> <span class="muted">${esc(ago(m.ts))}</span><div style="white-space:pre-wrap">${esc(m.text)}</div>${m.uid === c.uid() || c.isGuide() ? `<button type="button" class="btn sm sec" data-act="delMsg" data-id="${m.id}">${tr('delete')}</button>` : ''}</div>`).join('');
     c.showHtml(`<h3>📣 ${tr('messages')}</h3><textarea id="msgtxt" maxlength="300" rows="2" placeholder="${esc(tr('msg_ph'))}"></textarea><div class="row" style="margin:8px 0"><button type="button" class="btn" id="msgsend">${tr('send')}</button></div>${list || `<p class="muted">${tr('no_messages')}</p>`}`);
     $('#msgsend').onclick = async () => {
@@ -94,7 +93,7 @@ export function createExtras(c) {
     };
     c.render();
   }
-  async function delMsg(id) { if (!confirm(tr('confirm_del_item'))) return; try { await tripRef().collection('messages').doc(id).delete(); setTimeout(openMessages, 300); } catch { toast(tr('error')); } }
+  async function delMsg(id) { if (!confirm(tr('confirm_del_item'))) return; try { await tripRef().collection('messages').doc(id).delete(); if ($('#msgtxt')) setTimeout(openMessages, 300); } catch { toast(tr('error')); } }
   const $ = (s) => document.querySelector(s);
 
   /* ----- my location ----- */
@@ -118,6 +117,9 @@ export function createExtras(c) {
     if (!on) { stopLive(); if (S.tripId && S.user) tripRef().collection('locations').doc(c.uid()).delete().catch(() => {}); }
     c.render();
   }
+  const showPeople = () => localStorage.getItem('showPeople') !== '0';
+  function togglePeople() { localStorage.setItem('showPeople', showPeople() ? '0' : '1'); paintLocs(); document.querySelectorAll('[data-act="togglePeople"]').forEach((b) => { b.classList.toggle('on', showPeople()); b.setAttribute('aria-checked', String(showPeople())); }); }
+  const peopleBtn = () => (S.locs.length || liveOn() ? `<button type="button" class="ibtn ${showPeople() ? 'on' : ''}" data-act="togglePeople" title="${tr('show_people')}" aria-label="${tr('show_people')}">👥</button>` : '');
   function ensureLive() {
     const want = S.view === 'trip' && S.trip && liveOn() && !tripOver() && navigator.geolocation;
     if (!want) { if (S.watch != null) stopLive(); return; }
@@ -136,7 +138,7 @@ export function createExtras(c) {
   function paintLocs() {
     try {
       if (S.locLayer) { S.locLayer.remove(); S.locLayer = null; }
-      if (!S.map || S.view !== 'trip' || S.tab !== 'route' || tripOver() || !window.L) return;
+      if (!S.map || S.view !== 'trip' || S.tab !== 'route' || tripOver() || !showPeople() || !window.L) return;
       const g = L.layerGroup().addTo(S.map); S.locLayer = g;
       S.locs.forEach((l) => {
         const ms = l.ts?.toMillis ? l.ts.toMillis() : 0;
@@ -291,8 +293,8 @@ export function createExtras(c) {
 
   const acts = {
     dismissMsg: () => { if (S.messages[0]) localStorage.setItem(seenKey(), S.messages[0].id); c.render(); }, openMessages, delMsg: (d) => delMsg(d.id), shareLocation,
-    toggleLive: (d) => setLive(d.v === '1'),
+    toggleLive: () => setLive(!liveOn()), togglePeople,
     addExpense, delExpense: (d) => delExpense(d.id), openConverter, openOffline,
   };
-  return { listen, reset, msgBar, expensesView, wxHtml, ensureWeather, ensureLive, paintLocs, liveOn, cacheDoc, cachedDoc, acts, tripOver };
+  return { listen, reset, msgBar, expensesView, wxHtml, ensureWeather, ensureLive, paintLocs, liveOn, showPeople, peopleBtn, cacheDoc, cachedDoc, acts, tripOver };
 }

@@ -101,6 +101,9 @@ img.photo{width:100%;max-height:190px;object-fit:cover;border-radius:12px;margin
 .pickdlg{border:0;border-radius:18px;padding:6px;background:var(--card);color:var(--ink);width:min(88vw,380px);max-height:70vh;box-shadow:0 10px 40px #000a}.pickdlg::backdrop{background:#0008}
 .plist{display:flex;flex-direction:column;gap:2px;max-height:66vh;overflow:auto}.plist button{border:0;background:none;color:var(--ink);text-align:start;padding:12px 12px;border-radius:12px;font:inherit;cursor:pointer}.plist button.on{background:var(--brand);color:var(--brand-ink);font-weight:700}
 .bnav button span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.swrow{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 0}
+.sw{flex:none;width:52px;height:30px;border-radius:99px;border:0;background:#475a6b;position:relative;cursor:pointer;padding:0;transition:background .2s}.sw:after{content:'';position:absolute;top:3px;inset-inline-start:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:inset-inline-start .2s}.sw.on{background:var(--brand)}.sw.on:after{inset-inline-start:25px}
+.ibtn.on{outline:2px solid var(--brand)}
 </style>
 </head>
 <body>
