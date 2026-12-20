@@ -734,7 +734,7 @@ function viewTrip() {
   return header(S.trip.name, 'home') + banner() +
     `<div>${chips(S.trip.countries)}<span class="chip">${tr(myRole() || 'traveler')}</span></div>
     ${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate, { day: 'numeric', month: 'long', year: 'numeric' }))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate, { day: 'numeric', month: 'long', year: 'numeric' })) : ''}</div>` : ''}
-    <div class="row" style="margin:8px 0"><button class="btn sm" data-act="briefing">🔊 ${tr('briefing')}</button><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>${`<button class="btn sm sec" data-act="cover" data-id="${S.tripId}">🖼 ${tr('cover_photo')}</button>`}` : ''}</div>
+    <div class="row" style="margin:8px 0"><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>${`<button class="btn sm sec" data-act="cover" data-id="${S.tripId}">🖼 ${tr('cover_photo')}</button>`}` : ''}</div>
     <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}">${tr(x)}</button>`).join('')}</div>` + tabContent();
 }
 function viewSettings() {
@@ -955,19 +955,9 @@ async function initMap() {
     catch { gOk = false; toast(tr('gmaps_load_fail')); }
   }
   if (tok !== S.mapTok) return;
-  const bases = {
-    ...(gOk ? { [tr('map_google')]: L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 21 }), [tr('map_google_sat')]: L.gridLayer.googleMutant({ type: 'hybrid', maxZoom: 21 }) } : {}),
-    [tr('map_en')]: L.tileLayer(esri('World_Street_Map'), { maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
-    [tr('map_detail')]: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }),
-    [tr('map_sat')]: L.layerGroup([
-      L.tileLayer(esri('World_Imagery'), { maxZoom: 19, attribution: 'Tiles &copy; Esri' }),
-      L.tileLayer(esri('Reference/World_Boundaries_and_Places'), { maxZoom: 19 })]),
-  };
-  const names = Object.keys(bases);
-  let pick = ''; try { pick = localStorage.getItem('mapBase') || ''; } catch { /* ignore */ }
-  bases[names.includes(pick) ? pick : names[0]].addTo(S.map);
-  L.control.layers(bases, null, { position: 'topright', collapsed: true }).addTo(S.map);
-  S.map.on('baselayerchange', (e) => { try { localStorage.setItem('mapBase', e.name); } catch { /* ignore */ } });
+  // Google Maps when a key works; otherwise the free Esri street map (English labels). Nothing else to choose.
+  if (gOk) L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 21 }).addTo(S.map);
+  else L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Tiles &copy; Esri' }).addTo(S.map);
   const ll = pts.map((w) => w.pos);
   const legs = await roadRoute(ll);
   if (tok !== S.mapTok) return;
