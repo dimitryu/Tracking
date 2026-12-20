@@ -84,6 +84,17 @@ export function parsePhones(value) {
     return { label, number };
   }).filter((p) => /\d/.test(p.number));
 }
+// Digits for messengers: +/00 prefix = international; a leading 0 is assumed Israeli (972).
+export function intlDigits(n) {
+  const raw = String(n).trim();
+  let d = raw.replace(/\D/g, '');
+  if (raw.startsWith('+')) return d;
+  if (d.startsWith('00')) return d.slice(2);
+  if (d.startsWith('0')) return '972' + d.slice(1);
+  return d;
+}
+export const waHref = (n) => 'https://wa.me/' + intlDigits(n);
+export const tgHref = (n) => 'https://t.me/+' + intlDigits(n);
 export const telHref = (n) => 'tel:' + String(n).replace(/[^\d+*#]/g, '');
 
 // Text for the voice briefing: drop markdown, links, emoji and symbols so the voice reads it like a guide.

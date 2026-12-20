@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, waHref, tgHref, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
 import { geocode, geocodeAirport } from './geo.js';
@@ -709,6 +709,12 @@ const callBtn = (p) => {
   if (l.length === 1) return `<a class="btn sm sec" href="${telHref(l[0].number)}">${tr('call')}</a>`;
   return `<details class="callmenu"><summary class="btn sm sec">${tr('call')} ▾</summary><div class="menu">${l.map((x) => `<a href="${telHref(x.number)}" dir="ltr">${x.label ? esc(x.label) + ': ' : ''}${esc(x.number)}</a>`).join('')}</div></details>`;
 };
+const msgBtn = (p) => {
+  const l = parsePhones(p);
+  if (!l.length) return '';
+  const rows = l.map((x) => { const lb = x.label ? esc(x.label) + ': ' : ''; return `<a href="${waHref(x.number)}" target="_blank" rel="noopener" dir="ltr">💬 WhatsApp · ${lb}${esc(x.number)}</a><a href="${tgHref(x.number)}" target="_blank" rel="noopener" dir="ltr">✈️ Telegram · ${lb}${esc(x.number)}</a>`; }).join('');
+  return `<details class="callmenu"><summary class="btn sm sec">${tr('write_to')} ▾</summary><div class="menu">${rows}</div></details>`;
+};
 const attKey = (kind, id) => `${kind}:${id}`;
 const docBtn = (kind, id, placeId) => { const atts = attsFor(kind, id, placeId); const n = docsForMany(S.docs, atts).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" data-att="${atts.join(',')}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
 function itemCard(kind, it, idx) {
@@ -727,7 +733,7 @@ function itemCard(kind, it, idx) {
     ${kv('check_in', esc(fmtDate(ci)))}${kv('check_out', esc(fmtDate(co)))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
-      ${callBtn(it.phone)}
+      ${callBtn(it.phone)}${msgBtn(it.phone)}
       ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
       ${docBtn(kind, it.id, it.placeId)}
       ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}

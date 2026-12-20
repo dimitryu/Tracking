@@ -224,3 +224,11 @@ test('findAirport: code, city and name, international first', () => {
   assert.equal(findAirport('Atlantis', L), null);
   assert.equal(findAirport('', L), null);
 });
+
+import { waHref, tgHref } from '../js/lib.js';
+test('messenger links', () => {
+  assert.equal(waHref('+972 50-123-4567'), 'https://wa.me/972501234567');
+  assert.equal(waHref('050-1234567'), 'https://wa.me/972501234567');
+  assert.equal(waHref('0049 170 123'), 'https://wa.me/49170123');
+  assert.equal(tgHref('+34 600 111 222'), 'https://t.me/+34600111222');
+});
