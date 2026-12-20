@@ -709,12 +709,13 @@ const callBtn = (p) => {
   if (l.length === 1) return `<a class="btn sm sec" href="${telHref(l[0].number)}">${tr('call')}</a>`;
   return `<details class="callmenu"><summary class="btn sm sec">${tr('call')} ▾</summary><div class="menu">${l.map((x) => `<a href="${telHref(x.number)}" dir="ltr">${x.label ? esc(x.label) + ': ' : ''}${esc(x.number)}</a>`).join('')}</div></details>`;
 };
-const msgBtn = (p) => {
-  const l = parsePhones(p);
-  if (!l.length) return '';
-  const rows = l.map((x) => { const lb = x.label ? esc(x.label) + ': ' : ''; return `<a href="${waHref(x.number)}" target="_blank" rel="noopener" dir="ltr">💬 WhatsApp · ${lb}${esc(x.number)}</a><a href="${tgHref(x.number)}" target="_blank" rel="noopener" dir="ltr">✈️ Telegram · ${lb}${esc(x.number)}</a>`; }).join('');
-  return `<details class="callmenu"><summary class="btn sm sec">${tr('write_to')} ▾</summary><div class="menu">${rows}</div></details>`;
-};
+const msgBtn = (p, kind, id) => (parsePhones(p).length ? `<button class="btn sm sec" data-act="contactMenu" data-kind="${kind}" data-id="${id}">${tr('write_to')}</button>` : '');
+function contactMenu(kind, id) {
+  const it = (S[kind] || []).find((x) => x.id === id);
+  if (!it) return;
+  const rows = parsePhones(it.phone).map((x) => `<div class="cm"><div class="muted" dir="ltr">${x.label ? esc(x.label) + ': ' : ''}${esc(x.number)}</div><div class="row"><a class="btn sm" href="${telHref(x.number)}">📞 ${tr('call')}</a><a class="btn sm" target="_blank" rel="noopener" href="${waHref(x.number)}">💬 WhatsApp</a><a class="btn sm" target="_blank" rel="noopener" href="${tgHref(x.number)}">✈️ Telegram</a></div></div>`).join('');
+  showHtml(`<h3>${esc(it.name)}</h3>${rows}`);
+}
 const attKey = (kind, id) => `${kind}:${id}`;
 const docBtn = (kind, id, placeId) => { const atts = attsFor(kind, id, placeId); const n = docsForMany(S.docs, atts).length; return `<button class="btn sm sec" data-act="docs" data-kind="${kind}" data-id="${id}" data-att="${atts.join(',')}" title="${tr('docs')}" aria-label="${tr('docs')}">📎${n ? ' ' + n : ''}</button>`; };
 function itemCard(kind, it, idx) {
@@ -733,7 +734,7 @@ function itemCard(kind, it, idx) {
     ${kv('check_in', esc(fmtDate(ci)))}${kv('check_out', esc(fmtDate(co)))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
-      ${callBtn(it.phone)}${msgBtn(it.phone)}
+      ${callBtn(it.phone)}${msgBtn(it.phone, kind, it.id)}
       ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
       ${docBtn(kind, it.id, it.placeId)}
       ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}
@@ -1195,6 +1196,7 @@ document.addEventListener('click', (e) => {
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
     leaveTrip: leaveThisTrip, delTrip: deleteTrip,
+    contactMenu: () => contactMenu(kind, id),
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),
     role: () => setRole(u, role), rmMember: () => removeMember(u),
