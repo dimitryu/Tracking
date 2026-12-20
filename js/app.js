@@ -65,7 +65,7 @@ function wireDateFields(root) {
     sync();
   });
 }
-function openForm(title, fields, values = {}, okLabel) {
+function openForm(title, fields, values = {}, okLabel, danger) {
   return new Promise((resolve) => {
     const d = $('#dlg');
     if (d.open) { d.onclose = null; d.close(); }
@@ -86,11 +86,12 @@ function openForm(title, fields, values = {}, okLabel) {
       else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.step ? `step="${f.step}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
     }).join('');
-    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${okLabel || tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
+    d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${okLabel || tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div>${danger ? `<div class="row" style="margin-top:18px"><button class="btn sm danger" value="delete" formnovalidate>🗑 ${danger}</button></div>` : ''}</form>`;
     wireDateFields(d);
     d.querySelectorAll('textarea').forEach((ta) => { const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 4, window.innerHeight * 0.6) + 'px'; }; ta.addEventListener('input', fit); setTimeout(fit, 30); });
     d.returnValue = '';
     d.onclose = () => {
+      if (d.returnValue === 'delete') { resolve({ __delete: true }); return; }
       if (d.returnValue !== 'ok') { resolve(null); return; }
       const fd = new FormData(d.querySelector('form')), o = Object.fromEntries(fd);
       fields.filter((f) => f.type === 'checks').forEach((f) => { o[f.k] = f.options.map((x) => x[0]).filter((val) => fd.has(`${f.k}__${val}`)); });
@@ -226,8 +227,9 @@ async function editTrip() {
     { k: 'countries', label: tr('countries') + ' - ' + tr('add_country') },
     { k: 'startDate', label: tr('start_date'), type: 'date' },
     { k: 'endDate', label: tr('end_date'), type: 'date' },
-  ], { name: S.trip.name, countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate });
+  ], { name: S.trip.name, countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate }, undefined, tr('delete_trip'));
   if (!v) return;
+  if (v.__delete) { deleteTrip(); return; }
   if (v.startDate && v.endDate && v.endDate < v.startDate) { toast(tr('end_date') + ' < ' + tr('start_date')); return; }
   try { await db.collection('trips').doc(S.tripId).update({ name: v.name.trim(), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '' }); } catch { toast(tr('error')); }
 }
@@ -730,7 +732,7 @@ function viewHome() {
     return `<div class="tile ${own ? 'has' : ''}" data-act="open" data-id="${x.id}" data-country="${own ? '' : esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
       <img class="cover" alt="" ${own ? `src="${esc(x.cover)}"` : 'hidden'} referrerpolicy="no-referrer">
       <div class="shade"></div>
-      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc([(x.countries || []).join(' · '), dates].filter(Boolean).join(' · '))}</div></div>${x.role === 'guide' ? `<button class="tdel" data-act="delTripHome" data-id="${x.id}" title="${tr('delete_trip')}" aria-label="${tr('delete_trip')}">🗑</button>` : ''}</div>`;
+      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc([(x.countries || []).join(' · '), dates].filter(Boolean).join(' · '))}</div></div></div>`;
   };
   const sortBar = S.trips.length > 1 ? `<div class="row" style="align-items:center;margin:10px 0"><label for="sort" class="muted" style="margin:0">${tr('sort_by')}</label><select id="sort" data-set="sort"><option value="date" ${S.sort === 'date' ? 'selected' : ''}>${tr('sort_date')}</option><option value="alpha" ${S.sort === 'alpha' ? 'selected' : ''}>${tr('sort_alpha')}</option></select></div>` : '';
   const grid = S.trips.length ? `${sortBar}<div class="tiles">${sorted.map(tile).join('')}</div>` : `<p class="muted">${tr('no_trips')}</p>`;
@@ -1262,7 +1264,7 @@ document.addEventListener('click', (e) => {
     toggleAll: () => { if (S.openStops.size) S.openStops.clear(); else S.stops.forEach((x) => S.openStops.add(x.id)); render(); },
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
-    leaveTrip: leaveThisTrip, delTrip: () => deleteTrip(), delTripHome: () => deleteTrip(id),
+    leaveTrip: leaveThisTrip, delTrip: () => deleteTrip(), 
     contactMenu: () => contactMenu(kind, id),
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),
