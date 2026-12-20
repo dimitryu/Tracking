@@ -208,8 +208,7 @@ function goHome() { leaveTrip(); S.view = 'home'; render(); }
 
 async function createTrip() {
   const v = await openForm(tr('new_trip'), [
-    { k: 'name', label: tr('trip_name'), required: true },
-    { k: 'countries', label: tr('countries') + ' - ' + tr('add_country') },
+    { k: 'countries', label: tr('countries') + ' - ' + tr('add_country'), required: true },
     { k: 'startDate', label: tr('start_date'), type: 'date' },
     { k: 'endDate', label: tr('end_date'), type: 'date' },
   ]);
@@ -217,21 +216,20 @@ async function createTrip() {
   if (v.startDate && v.endDate && v.endDate < v.startDate) { toast(tr('end_date') + ' < ' + tr('start_date')); return; }
   const ref = db.collection('trips').doc();
   const b = db.batch();
-  b.set(ref, { name: v.name.trim(), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '', status: 'planned', createdBy: uid(), createdAt: FV.serverTimestamp() });
+  b.set(ref, { name: parseCountries(v.countries).join(' · '), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '', status: 'planned', createdBy: uid(), createdAt: FV.serverTimestamp() });
   b.set(ref.collection('members').doc(uid()), { uid: uid(), role: 'guide', name: S.user.displayName || S.user.email || '', joinedAt: FV.serverTimestamp() });
   try { await b.commit(); toast(tr('trip_created')); openTrip(ref.id); } catch { toast(tr('error')); }
 }
 async function editTrip() {
   const v = await openForm(tr('edit'), [
-    { k: 'name', label: tr('trip_name'), required: true },
-    { k: 'countries', label: tr('countries') + ' - ' + tr('add_country') },
+    { k: 'countries', label: tr('countries') + ' - ' + tr('add_country'), required: true },
     { k: 'startDate', label: tr('start_date'), type: 'date' },
     { k: 'endDate', label: tr('end_date'), type: 'date' },
-  ], { name: S.trip.name, countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate }, undefined, tr('delete_trip'));
+  ], { countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate }, undefined, tr('delete_trip'));
   if (!v) return;
   if (v.__delete) { deleteTrip(); return; }
   if (v.startDate && v.endDate && v.endDate < v.startDate) { toast(tr('end_date') + ' < ' + tr('start_date')); return; }
-  try { await db.collection('trips').doc(S.tripId).update({ name: v.name.trim(), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '' }); } catch { toast(tr('error')); }
+  try { await db.collection('trips').doc(S.tripId).update({ name: parseCountries(v.countries).join(' · '), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '' }); } catch { toast(tr('error')); }
 }
 
 /* ---------- trip cover photo (guide) ---------- */
@@ -715,6 +713,7 @@ function dayLabel(date) {
 }
 const header = (title, back) => `<header class="top">${back ? `<button class="icon-btn" data-act="${back}" aria-label="${tr('back')}">${S.lang === 'he' ? '→' : '←'}</button>` : ''}<h1>${esc(title)}</h1><button class="icon-btn" data-act="settings" aria-label="${tr('settings')}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></header>`;
 const banner = () => (navigator.onLine ? '' : `<div class="banner">${tr('offline')}</div>`);
+const tripTitle = (t) => ((t.countries || []).join(' · ') || t.name || '');
 const chips = (arr) => (arr || []).map((c) => `<span class="chip">${esc(c)}</span>`).join('');
 
 function viewLogin() {
@@ -732,7 +731,7 @@ function viewHome() {
     return `<div class="tile ${own ? 'has' : ''}" data-act="open" data-id="${x.id}" data-country="${own ? '' : esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
       <img class="cover" alt="" ${own ? `src="${esc(x.cover)}"` : 'hidden'} referrerpolicy="no-referrer">
       <div class="shade"></div>
-      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc([(x.countries || []).join(' · '), dates].filter(Boolean).join(' · '))}</div></div></div>`;
+      <div class="meta"><h3>${esc(tripTitle(x))}</h3><div class="sub">${esc(dates)}</div></div></div>`;
   };
   const sortBar = S.trips.length > 1 ? `<div class="row" style="align-items:center;margin:10px 0"><label for="sort" class="muted" style="margin:0">${tr('sort_by')}</label><select id="sort" data-set="sort"><option value="date" ${S.sort === 'date' ? 'selected' : ''}>${tr('sort_date')}</option><option value="alpha" ${S.sort === 'alpha' ? 'selected' : ''}>${tr('sort_alpha')}</option></select></div>` : '';
   const grid = S.trips.length ? `${sortBar}<div class="tiles">${sorted.map(tile).join('')}</div>` : `<p class="muted">${tr('no_trips')}</p>`;
@@ -850,8 +849,8 @@ function tabContent() {
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
   if (!AIRPORTS) loadAirports().then((l) => { if (l && S.view === 'trip') render(); });
-  return header(S.trip.name, 'home') + banner() + X.msgBar() +
-    `<div class="tripmeta"><div class="tm-info">${chips(S.trip.countries)}${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
+  return header(tripTitle(S.trip), 'home') + banner() + X.msgBar() +
+    `<div class="tripmeta"><div class="tm-info">${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
       <div class="tm-act"><button class="ibtn" data-act="openMessages" title="${tr('messages')}" aria-label="${tr('messages')}">📣</button><button class="ibtn" data-act="shareLocation" title="${tr('my_location')}" aria-label="${tr('my_location')}">📍</button><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
     ` + tabContent() + `<nav class="bnav">${NAV_MAIN.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}"><i>${TAB_ICON[x]}</i><span>${tr(x)}</span></button>`).join('')}<button data-act="moreMenu" class="${NAV_MAIN.includes(S.tab) ? '' : 'on'}"><i>⋯</i><span>${tr('more')}</span></button></nav>`;
 }

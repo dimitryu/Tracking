@@ -56,7 +56,8 @@ test('login screen renders when signed out', async () => {
 test('home lists trip with countries, RTL for Hebrew', async () => {
   authCb(user); await tick();
   assert.equal(document.documentElement.dir, 'rtl');
-  assert.match(app().textContent, /Italy & France/);
+  assert.match(app().textContent, /Italy · France/);
+  assert.doesNotMatch(app().textContent, /Italy & France/);
   assert.match(app().textContent, /France/);
 });
 async function goTab(t) {
