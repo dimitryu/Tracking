@@ -734,7 +734,7 @@ function itemCard(kind, it, idx) {
     ${kv('check_in', esc(fmtDate(ci)))}${kv('check_out', esc(fmtDate(co)))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
       ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
-      ${callBtn(it.phone)}${msgBtn(it.phone, kind, it.id)}
+      ${msgBtn(it.phone, kind, it.id)}
       ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
       ${docBtn(kind, it.id, it.placeId)}
       ${g && rich ? btn('photo', '🖼', 'sec', tr('refresh_photo')) : ''}

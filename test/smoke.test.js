@@ -94,7 +94,10 @@ test('multiple phones: each is a tel link and Call opens a chooser', async () =>
   await goTab('restaurants');
   const links = [...app().querySelectorAll('a[href^="tel:"]')].map((a) => a.getAttribute('href'));
   assert.ok(links.includes('tel:+3906123') && links.includes('tel:0501112222'), links.join());
-  assert.ok(app().querySelector('details.callmenu .menu a[href="tel:0501112222"]'));
+  assert.equal(app().querySelectorAll('details.callmenu').length, 0);
+  app().querySelector('[data-act="contactMenu"]').click();
+  const dlg = document.querySelector('#dlg');
+  assert.ok(dlg.querySelector('a[href="tel:0501112222"]') && dlg.querySelector('a[href^="https://wa.me/"]') && dlg.querySelector('a[href^="https://t.me/"]'));
   assert.match(app().textContent, /טלפונים/);
 });
 test('place card: labeled fields, safe links, https-only photo, version badge', async () => {
