@@ -816,6 +816,7 @@ function viewSettings() {
     <div class="row" style="margin-top:12px"><button class="btn sec" data-act="testKey">${tr('test_key')}</button></div></div>
     <div class="card"><label>${tr('gmaps_key')}</label><input data-set="gkey" type="password" autocomplete="off" value="${esc(gKey())}" dir="ltr"><div class="row" style="margin-top:12px"><button class="btn sec" data-act="testGKey">${tr('test_key')}</button></div><p class="muted">${tr('gmaps_key_hint')}</p></div>
     <div class="card"><div class="swrow"><span>📡 ${tr('live_loc')}</span><button type="button" role="switch" aria-checked="${X.liveOn()}" class="sw ${X.liveOn() ? 'on' : ''}" data-act="toggleLive"></button></div><p class="muted">${tr('live_loc_hint')}</p>
+      <div class="swrow"><span>🔆 ${tr('keep_awake')}</span><button type="button" role="switch" aria-checked="${X.wakeOn()}" class="sw ${X.wakeOn() ? 'on' : ''}" data-act="toggleAwake"></button></div>
       <div class="swrow"><span>👥 ${tr('show_people')}</span><button type="button" role="switch" aria-checked="${X.showPeople()}" class="sw ${X.showPeople() ? 'on' : ''}" data-act="togglePeople"></button></div></div>
     <div class="card"><div class="muted">${tr('signed_in_as')}: ${esc(S.user?.email)}</div><div class="muted">${tr('version')}: ${APP_VERSION}</div><p><button class="btn sec" data-act="forceUpdate">⟳ ${tr('update_app')}</button></p><p><button class="btn danger" data-act="logout">${tr('sign_out')}</button></p></div>`;
 }
@@ -927,7 +928,7 @@ function mapBlock(extra = '') {
   const cur = S.mapDay === 'all' ? tr('whole_trip') : dayLabel(S.mapDay);
   const items = [['all', tr('whole_trip')]].concat(days.map((d) => [d, dayLabel(d)]));
   const menu = items.map(([d, l]) => `<button type="button" data-act="pickDay" data-v="${d}" class="${S.mapDay === d ? 'on' : ''}">${esc(l)}</button>`).join('');
-  return `<div class="mapwrap"><div class="mapbar"><button type="button" id="daybtn" class="daybtn" data-act="dayMenu" aria-label="${tr('route')}"><span>${esc(cur)}</span><em>▾</em></button>${X.peopleBtn()}${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="daymenu" class="daymenu" hidden>${menu}</div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
+  return `<div class="mapwrap"><div class="mapbar"><button type="button" id="daybtn" class="daybtn" data-act="dayMenu" aria-label="${tr('route')}"><span>${esc(cur)}</span><em>▾</em></button>${X.peopleBtn()}${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="gpeople" class="gmlinks gpeople"></div><div id="daymenu" class="daymenu" hidden>${menu}</div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
 async function airportPos(q) {
   await loadAirports();

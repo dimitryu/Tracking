@@ -110,6 +110,7 @@ export function createExtras(c) {
   }
 
   /* ----- live location of participants ----- */
+  let sendPos = () => {};
   const liveOn = () => localStorage.getItem('liveLoc') === '1';
   function setLive(on) {
     if (on && !confirm(tr('live_confirm'))) return;
@@ -126,16 +127,37 @@ export function createExtras(c) {
     if (S.watch != null && S.watchTrip === S.tripId) return;
     stopLive();
     S.watchTrip = S.tripId; S.lastSent = 0; let last = null;
-    S.watch = navigator.geolocation.watchPosition((p) => {
+    sendPos = (p) => {
+      if (S.watch == null) return;
       const now = Date.now(), pt = [p.coords.latitude, p.coords.longitude];
       const moved = last ? Math.hypot(pt[0] - last[0], pt[1] - last[1]) * 111000 : 1e9;
       if (now - S.lastSent < 30000 || (moved < 25 && now - S.lastSent < 300000)) return;
       S.lastSent = now; last = pt;
       tripRef().collection('locations').doc(c.uid()).set({ uid: c.uid(), name: S.user.displayName || S.user.email || '', lat: pt[0], lon: pt[1], acc: Math.round(p.coords.accuracy || 0), ts: FV.serverTimestamp() }).catch(() => {});
-    }, () => {}, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+    };
+    S.watch = navigator.geolocation.watchPosition(sendPos, () => {}, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+    applyWake();
   }
-  function stopLive() { if (S.watch != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watch); S.watch = null; S.watchTrip = null; }
+  let wake = null;
+  const wakeOn = () => localStorage.getItem('keepAwake') === '1';
+  async function applyWake() {
+    try {
+      if (wakeOn() && S.watch != null && 'wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+      else if ((!wakeOn() || S.watch == null) && wake) { await wake.release(); wake = null; }
+    } catch { wake = null; }
+  }
+  function toggleAwake() { localStorage.setItem('keepAwake', wakeOn() ? '0' : '1'); applyWake(); c.render(); }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.watch != null) { S.lastSent = 0; applyWake(); navigator.geolocation.getCurrentPosition(sendPos, () => {}, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }); } });
+  function stopLive() { if (wake) { wake.release().catch(() => {}); wake = null; } if (S.watch != null && navigator.geolocation) navigator.geolocation.clearWatch(S.watch); S.watch = null; S.watchTrip = null; }
+  // Google Maps cannot show our pins, so each sharing participant gets a link that opens Google Maps on their last position.
+  function peopleLinks() {
+    const el = document.getElementById('gpeople'); if (!el) return;
+    const fresh = tripOver() || !showPeople() ? [] : S.locs.filter((l) => l.uid !== c.uid() && typeof l.lat === 'number' && l.ts?.toMillis && Date.now() - l.ts.toMillis() < 12 * 3600e3);
+    el.innerHTML = fresh.map((l) => `<a class="btn sm sec" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}">👤 ${esc((l.name || '?').split(' ')[0])} · ${esc(ago(l.ts))} ↗</a>`).join(' ');
+    el.hidden = !fresh.length;
+  }
   function paintLocs() {
+    peopleLinks();
     try {
       if (S.locLayer) { S.locLayer.remove(); S.locLayer = null; }
       if (!S.map || S.view !== 'trip' || S.tab !== 'route' || tripOver() || !showPeople() || !window.L) return;
@@ -293,8 +315,8 @@ export function createExtras(c) {
 
   const acts = {
     dismissMsg: () => { if (S.messages[0]) localStorage.setItem(seenKey(), S.messages[0].id); c.render(); }, openMessages, delMsg: (d) => delMsg(d.id), shareLocation,
-    toggleLive: () => setLive(!liveOn()), togglePeople,
+    toggleLive: () => setLive(!liveOn()), togglePeople, toggleAwake,
     addExpense, delExpense: (d) => delExpense(d.id), openConverter, openOffline,
   };
-  return { listen, reset, msgBar, expensesView, wxHtml, ensureWeather, ensureLive, paintLocs, liveOn, showPeople, peopleBtn, cacheDoc, cachedDoc, acts, tripOver };
+  return { listen, reset, msgBar, expensesView, wxHtml, ensureWeather, ensureLive, paintLocs, liveOn, showPeople, peopleBtn, wakeOn, cacheDoc, cachedDoc, acts, tripOver };
 }
