@@ -71,18 +71,20 @@ function showHtml(html) {
 }
 // Progress dialog for long AI jobs: steps advance by time (the model gives no real progress), with an elapsed timer.
 function progressDlg(keys) {
-  const t0 = Date.now(); let cur = 0;
+  const t0 = Date.now();
   const at = [0, 2, 9, 30]; // seconds at which each step starts
+  showHtml(`<h3>✨ ${tr('build_day')}</h3><div id="pgbox">${keys.map((k) => `<div class="pgrow"><span></span>${tr(k)}</div>`).join('')}<div class="pgbar"><i id="pgfill"></i></div><p class="muted" style="text-align:center" id="pgtime"></p></div><p class="muted">${tr('pg_wait_hint')}</p>`);
+  const rows = [...document.querySelectorAll('#pgbox .pgrow')];
   const paint = () => {
-    const sec = Math.floor((Date.now() - t0) / 1000);
-    cur = Math.min(keys.length - 1, at.reduce((a, v, i) => (sec >= v ? i : a), 0));
-    const el = $('#pgbox'); if (!el) return;
-    el.innerHTML = keys.map((k, i) => `<div class="pgrow ${i < cur ? 'done' : i === cur ? 'now' : ''}"><span>${i < cur ? '✓' : i === cur ? '⏳' : '○'}</span>${tr(k)}</div>`).join('') + `<div class="pgbar"><i></i></div><p class="muted" style="text-align:center">${tr('pg_elapsed')}: ${sec} ${tr('sec_short')}</p>`;
+    const sec = (Date.now() - t0) / 1000;
+    const cur = Math.min(keys.length - 1, at.reduce((a, v, i) => (sec >= v ? i : a), 0));
+    rows.forEach((r, i) => { r.className = 'pgrow' + (i < cur ? ' done' : i === cur ? ' now' : ''); r.firstChild.textContent = i < cur ? '✓' : i === cur ? '⏳' : '○'; });
+    const f = document.getElementById('pgfill'); if (f) f.style.width = Math.round(95 * (1 - Math.exp(-sec / 25))) + '%'; // smooth, never reaches 100% until done
+    const tm = document.getElementById('pgtime'); if (tm) tm.textContent = `${tr('pg_elapsed')}: ${Math.floor(sec)} ${tr('sec_short')}`;
   };
-  showHtml(`<h3>✨ ${tr('build_day')}</h3><div id="pgbox"></div><p class="muted">${tr('pg_wait_hint')}</p>`);
   paint();
-  const id = setInterval(paint, 500);
-  return { stop: () => clearInterval(id) };
+  const id = setInterval(paint, 250);
+  return { stop: () => { clearInterval(id); const f = document.getElementById('pgfill'); if (f) f.style.width = '100%'; } };
 }
 function showText(title, text, speakIt = true) {
   showHtml(`<h3>${esc(title)}</h3><p style="white-space:pre-wrap">${esc(text)}</p>${speakIt ? `<button type="button" class="btn sm" id="dlg-speak">🔊 ${tr('briefing')}</button>` : ''}`);
