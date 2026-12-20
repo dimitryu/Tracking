@@ -871,12 +871,21 @@ async function buildDay() {
   const line = (x, extra = '') => `${x.name}${[x.address, x.city, x.country].filter(Boolean).length ? ' — ' + [x.address, x.city, x.country].filter(Boolean).join(', ') : ''}${pos(x)}${extra}`;
   const fl = [arrivalFlight(S.flights), returnFlight(S.flights)].filter(Boolean)
     .map((f) => (f.arriveAt?.startsWith(date) && f.direction === 'outbound' ? `ARRIVAL ${f.from}→${f.to} lands ${hhmm(f.arriveAt.slice(11))}` : f.departAt?.startsWith(date) && f.direction === 'return' ? `DEPARTURE ${f.from}→${f.to} takes off ${hhmm(f.departAt.slice(11))}` : null)).filter(Boolean);
+  const hotelNote = (() => {
+    const out = hotels.filter((h) => h.checkOut === date), inn = hotels.filter((h) => h.checkIn === date);
+    const parts = [];
+    if (out.length) parts.push(`CHECK-OUT today from ${out.map((h) => h.name).join(', ')} (leave luggage handling and checkout time, usually before 11:00-12:00, in the plan)`);
+    if (inn.length) parts.push(`CHECK-IN today at ${inn.map((h) => h.name).join(', ')} (rooms usually ready from 14:00-15:00; plan a luggage drop or a relaxed start)`);
+    if (hm && he && hm.id !== he.id) parts.push('the group changes hotels today: include the transfer and the time to settle in');
+    return parts.length ? 'Hotel events today: ' + parts.join('; ') + '.' : 'Hotel events today: none.';
+  })();
   const known = [...S.stops, ...S.places].map((x) => x.name).filter(Boolean);
   const n = dayNumber(S.trip.startDate, date);
   const prompt = `You are an expert local trip planner. Build the best itinerary for ONE day of a group/family trip.
 Trip: "${S.trip.name}"${(S.trip.countries || []).length ? ', countries: ' + S.trip.countries.join(', ') : ''}. Date: ${fmtDMY(date)}${n ? ' (day ' + n + ')' : ''}.
 Write every text value in ${{ he: 'Hebrew', ru: 'Russian', en: 'English' }[S.lang] || 'English'}.
 Hotel where the day starts: ${hm ? line(hm) : 'unknown'}. Hotel where the night is spent: ${he ? line(he) : 'unknown'}.
+${hotelNote}
 Flights that day: ${fl.join('; ') || 'none'}.
 Existing stops for this day (MUST all appear in the plan; keep a stop's time if it has one):
 ${dayStops.map((x) => `- ref stop:${x.id} | ${line(x, ` | time ${hhmm(x.time) || 'not set'}`)}`).join('\n') || '- none'}
@@ -886,10 +895,13 @@ Already visited (done: never include or suggest again): ${[...doneNames, ...S.pl
 Already known to the group (do NOT suggest again): ${known.join('; ') || 'nothing'}.
 Traveler preferences: ${v.prefs || 'none given'}.
 Rules:
-1. Order the day sensibly, minimizing driving. Estimate realistic travel time between consecutive items from the coordinates/addresses (road travel in that country, winter conditions if relevant), starting from the hotel/airport. Add buffers.
-2. Respect flights, check-in/out, meals (lunch and dinner slots) and typical opening hours. Do not overload: at most 8 items, a relaxed pace for families.
-3. If the day has free time, or little or nothing is planned, fill the gaps with 3-6 well-known, well-reviewed places that are really near the base (use web search for current recommendations if you can). Mark them ref "new" and give the exact name, street address and city so they can be located.
-4. Never invent places; if unsure a place exists, leave it out.
+1. Plan a RELAXED, enjoyable day, never rushed. At most 5-6 main items plus meals; leave 15-30 min buffers, a rest or play break for children, and finish by about 20:00-21:00. Total driving ideally under 2.5 hours. If the existing stops already fill the day, add nothing new.
+2. Order the day sensibly, minimizing driving. Estimate realistic road travel time between consecutive items from coordinates/addresses (that country's roads, winter conditions if relevant), starting from the hotel/airport, and put it in travelMinFromPrev. Group nearby items together.
+3. Hotels: start from the morning hotel and end at the night hotel. On check-out day plan the checkout and luggage; on check-in day leave time to arrive, drop luggage and rest. Respect flights (airport transfer plus 2-3 hours before departure, rest after arrival).
+4. Meals are mandatory: include a lunch slot (about 12:30-14:00, 60-75 min) and a dinner slot (about 18:30-20:00, 75-90 min) as items of type restaurant, placed near where the group will be at that time. Prefer saved restaurants (ref place:ID) that fit. If no saved restaurant is suitable or near enough, use web search to find a real, well-reviewed one and mark it ref "new".
+5. Verify with web search that every suggested NEW place exists and is open at the planned time and weekday (winter hours, closed days, last entry). Move or replace anything that would be closed. Mention hours in "why".
+6. If the day has free time, add 2-4 well-reviewed places really near the base, only things that can be enjoyed calmly; skip the rest. Mark them ref "new".
+7. Never invent places; if unsure a place exists, leave it out.
 Reply with ONLY this JSON, no other text:
 {"summary":"1-2 sentences","plan":[{"ref":"stop:ID | place:ID | new","name":"","time":"HH:MM","durationMin":60,"travelMinFromPrev":15,"address":"","city":"","type":"restaurant|attraction","why":"short reason"}],"tips":"short practical tips for the day"}`;
   const prog = progressDlg(['pg_collect', 'pg_ask', 'pg_web', 'pg_order']);
