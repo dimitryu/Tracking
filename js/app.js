@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
 import { geocode, geocodeAirport } from './geo.js';
@@ -46,6 +46,7 @@ function openForm(title, fields, values = {}) {
       let el;
       if (f.type === 'textarea') el = `<textarea name="${f.k}" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}>${v}</textarea>`;
       else if (f.type === 'select') el = `<select name="${f.k}">${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${values[f.k] === val ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
+      else if (f.list) el = `<input name="${f.k}" list="dl_${f.k}" value="${v}" autocomplete="off" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}><datalist id="dl_${f.k}">${f.list.map((o) => `<option value="${esc(o)}"></option>`).join('')}</datalist>`;
       else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
     }).join('');
@@ -263,7 +264,7 @@ const fieldsFor = (kind, type) => {
   const f = (k, label, extra = {}) => ({ k, label: tr(label), ...extra });
   if (kind === 'flights') return [
     f('direction', 'direction', { type: 'select', options: [['outbound', tr('outbound')], ['return', tr('return')], ['other', tr('other')]] }),
-    f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from'), f('to', 'to'),
+    f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from', { list: airportOptions(), ph: tr('airport_ph') }), f('to', 'to', { list: airportOptions(), ph: tr('airport_ph') }),
     f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
     f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
   if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country'), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
@@ -374,11 +375,13 @@ async function refreshPhoto(kind, id) {
 }
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
 async function addItem(kind) {
+  if (kind === 'flights') await loadAirports();
   const v = await openForm(tr('add'), fieldsFor(kind, TYPE_OF_TAB[S.tab]));
   if (v && v.checkIn && v.checkOut && v.checkOut < v.checkIn) { toast(tr('check_out') + ' < ' + tr('check_in')); return; }
   if (v) saveItem(kind, null, v);
 }
 async function editItem(kind, id) {
+  if (kind === 'flights') await loadAirports();
   const it = listFor(kind).find((x) => x.id === id);
   const v = await openForm(tr('edit'), fieldsFor(kind, it?.type), it);
   if (v && v.checkIn && v.checkOut && v.checkOut < v.checkIn) { toast(tr('check_out') + ' < ' + tr('check_in')); return; }
@@ -404,6 +407,12 @@ async function moveStop(id, dir) {
 /* ---------- AI + voice ---------- */
 const aiKey = () => localStorage.getItem('ai.key') || '';
 const gKey = () => localStorage.getItem('gmaps.key') || '';
+// Bundled airport list (loaded on demand): exact, offline and always "International first".
+let AIRPORTS = null, airportsLoading = null;
+const loadAirports = () => AIRPORTS ? Promise.resolve(AIRPORTS) : (airportsLoading ||= import('./airports.js').then((m) => { AIRPORTS = m.default; return AIRPORTS; }).catch(() => { airportsLoading = null; return null; }));
+const airportInfo = (text) => findAirport(text, AIRPORTS);
+const airportLabel = (text) => { const a = airportInfo(text); return a ? `${a[1]} (${a[0]})` : String(text || ''); };
+const airportOptions = () => (AIRPORTS || []).filter((a) => a[6] || /international/i.test(a[1])).map((a) => `${a[0]} · ${a[1]}`);
 function saveGKey(v) {
   const k = String(v || '').trim();
   if (k === gKey()) return;
@@ -713,8 +722,15 @@ function tabContent() {
   const add = (kind) => (g ? `<button class="btn" data-act="add" data-kind="${kind}">+ ${tr(kind === 'stops' ? 'add_stop' : 'add')}</button>` : `<p class="muted">${tr('readonly')}</p>`);
   if (S.tab === 'route') {
     let n = -1;
-    const body = S.stops.length ? groupByDay(S.stops).map((grp) =>
-      `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span></h4></summary>` + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
+    const arrF = arrivalFlight(S.flights), retF = returnFlight(S.flights);
+    const aDay = arrF?.arriveAt ? arrF.arriveAt.slice(0, 10) : null, rDay = retF?.departAt ? retF.departAt.slice(0, 10) : null;
+    const groups = groupByDay(S.stops);
+    [aDay, rDay].filter(Boolean).forEach((d) => { if (!groups.some((x) => x.date === d)) groups.push({ date: d, items: [] }); });
+    groups.sort((x, y) => (x.date || '9').localeCompare(y.date || '9'));
+    const airRow = (f, arriving) => `<div class="card air"><b>✈ ${esc(airportLabel(arriving ? f.to : f.from))}</b><div class="muted">${tr(arriving ? 'arrives' : 'departs')} ${esc(fmtDateTime(arriving ? f.arriveAt : f.departAt))}${f.number ? ' · ' + esc(f.number) : ''}</div></div>`;
+    const body = groups.length ? groups.map((grp) =>
+      `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span></h4></summary>`
+        + (arrF && grp.date === aDay ? airRow(arrF, true) : '') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + (retF && grp.date === rDay ? airRow(retF, false) : '') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
     return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}${S.stops.length ? `<div class="row" style="margin:8px 0 0"><button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button></div>` : ''}${body}${add('stops')}`;
   }
@@ -740,6 +756,7 @@ function tabContent() {
 }
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
+  if (!AIRPORTS) loadAirports().then((l) => { if (l && S.view === 'trip') render(); });
   return header(S.trip.name, 'home') + banner() +
     `<div class="tripmeta"><div class="tm-info">${chips(S.trip.countries)}${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
       <div class="tm-act"><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
@@ -864,6 +881,9 @@ function mapBlock(extra = '') {
   return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select>${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
 async function airportPos(q) {
+  await loadAirports();
+  const known = airportInfo(q);
+  if (known) return [known[4], known[5]];
   let c; try { c = JSON.parse(localStorage.getItem('geo.air4') || '{}'); } catch { c = {}; }
   const key = String(q).trim().toLowerCase();
   if (c[key]) return c[key];
@@ -979,7 +999,7 @@ async function initMap() {
   pts.forEach((w) => {
     const c = colorOf(w);
     const html = w.type === 'airport' ? `<span class="pin air">✈</span>` : w.type === 'hotel' ? `<span class="pin hotel">🏨</span>` : w.stop.visited ? `<span class="pin done">✓</span>` : `<span class="pin" style="background:${c}">${w.n}</span>`;
-    const name = w.type === 'airport' ? `✈ ${esc(w.query)}` : w.type === 'hotel' ? `🏨 ${esc(w.place.name)}` : esc(w.stop.name);
+    const name = w.type === 'airport' ? `✈ ${esc(airportLabel(w.query))}` : w.type === 'hotel' ? `🏨 ${esc(w.place.name)}` : esc(w.stop.name);
     L.marker(w.pos, { icon: L.divIcon({ className: '', html, iconSize: [30, 30], iconAnchor: [15, 15] }), title: w.type === 'airport' ? w.query : w.type === 'hotel' ? w.place.name : w.stop.name })
       .addTo(S.map).on('click', () => openPoint(w)).bindTooltip(name);
   });

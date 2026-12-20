@@ -211,3 +211,16 @@ test('normalizePlan keeps only applicable items, sorted by time', () => {
   assert.equal(p.items[0].type, 'restaurant');
   assert.deepEqual(normalizePlan(null).items, []);
 });
+
+import { findAirport } from '../js/lib.js';
+test('findAirport: code, city and name, international first', () => {
+  const L = [['TBS', 'Tbilisi International Airport', 'Tbilisi', 'GE', 41.67, 44.95, 1], ['TLV', 'Ben Gurion International Airport', 'Tel Aviv', 'IL', 32, 34.9, 1], ['VZI', 'Vaziani Airfield', 'Tbilisi', 'GE', 41.6, 45.0, 0]];
+  assert.equal(findAirport('Tbilisi', L)[0], 'TBS');
+  assert.equal(findAirport('Tbilisi (TBS)', L)[0], 'TBS');
+  assert.equal(findAirport('tbs', L)[0], 'TBS');
+  assert.equal(findAirport('TBS · Tbilisi International Airport', L)[0], 'TBS');
+  assert.equal(findAirport('Ben Gurion', L)[0], 'TLV');
+  assert.equal(findAirport('Tel Aviv', L)[0], 'TLV');
+  assert.equal(findAirport('Atlantis', L), null);
+  assert.equal(findAirport('', L), null);
+});

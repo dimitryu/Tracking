@@ -219,3 +219,18 @@ export function normalizePlan(raw, { stopIds = [], placeIds = [] } = {}) {
   items.sort((a, b) => a.time.localeCompare(b.time));
   return { summary: clip(raw?.summary, 500), tips: clip(raw?.tips, 500), items };
 }
+
+// Look an airport up in the bundled list by IATA code ("TBS", "Tbilisi (TBS)") or by city / name ("Tbilisi", "Ben Gurion").
+// Real international airports win over small ones. Entries: [iata, name, city, country, lat, lon, large].
+const plain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(international|intl|airport|airfield|aeroporto|aeropuerto|aeroport)\b/g, ' ').replace(/\s+/g, ' ').trim();
+export function findAirport(text, list) {
+  const raw = String(text || '').trim();
+  if (!raw || !Array.isArray(list)) return null;
+  const upper = (raw.match(/\b[A-Z]{3}\b/g) || []).concat(/^[A-Za-z]{3}$/.test(raw) ? [raw.toUpperCase()] : []);
+  for (const c of upper) { const hit = list.find((a) => a[0] === c); if (hit) return hit; }
+  const n = plain(raw.replace(/\([^)]*\)/g, ' '));
+  if (n.length < 3) return null;
+  const rank = (a) => (/international/i.test(a[1]) ? 0 : 2) + (a[6] ? 0 : 1);
+  const hits = list.filter((a) => plain(a[2]) === n || plain(a[1]).includes(n) || (plain(a[2]).length > 3 && n.includes(plain(a[2]))));
+  return hits.sort((x, y) => rank(x) - rank(y))[0] || null;
+}
