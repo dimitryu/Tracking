@@ -604,10 +604,8 @@ function viewHome() {
     const own = validCover(x.cover);
     return `<div class="tile ${own ? 'has' : ''}" data-act="open" data-id="${x.id}" data-country="${own ? '' : esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
       <img class="cover" alt="" ${own ? `src="${esc(x.cover)}"` : 'hidden'} referrerpolicy="no-referrer">
-      ${x.role === 'guide' ? `<button type="button" class="covbtn" data-act="coverFor" data-id="${x.id}" aria-label="${tr('cover_photo')}" title="${tr('cover_photo')}">🖼</button>` : ''}
       <div class="shade"></div>
-      <span class="chip role">${tr(x.role)}</span>
-      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc((x.countries || []).join(' · '))}</div>${dates ? `<div class="sub">📅 ${esc(dates)}</div>` : ''}</div></div>`;
+      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc([(x.countries || []).join(' · '), dates].filter(Boolean).join(' · '))}</div></div></div>`;
   };
   const sortBar = S.trips.length > 1 ? `<div class="row" style="align-items:center;margin:10px 0"><label for="sort" class="muted" style="margin:0">${tr('sort_by')}</label><select id="sort" data-set="sort"><option value="date" ${S.sort === 'date' ? 'selected' : ''}>${tr('sort_date')}</option><option value="alpha" ${S.sort === 'alpha' ? 'selected' : ''}>${tr('sort_alpha')}</option></select></div>` : '';
   const grid = S.trips.length ? `${sortBar}<div class="tiles">${sorted.map(tile).join('')}</div>` : `<p class="muted">${tr('no_trips')}</p>`;
