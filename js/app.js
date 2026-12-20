@@ -440,13 +440,13 @@ async function testGKey() {
   } catch { toast(tr('gmaps_load_fail')); return; }
   const prevFail = window.gm_authFailure;
   const res = await new Promise((done) => {
-    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-9999px;width:200px;height:200px'; document.body.appendChild(box);
+    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:0;top:0;width:256px;height:256px;opacity:0;pointer-events:none;z-index:-1'; document.body.appendChild(box);
     const finish = (r) => { clearTimeout(t); box.remove(); window.gm_authFailure = prevFail; done(r); };
-    const t = setTimeout(() => finish(false), 8000);
+    const t = setTimeout(() => finish(null), 12000);
     window.gm_authFailure = () => finish(false);
     try { const m = new google.maps.Map(box, { center: { lat: 41.7, lng: 44.8 }, zoom: 8 }); google.maps.event.addListenerOnce(m, 'tilesloaded', () => setTimeout(() => finish(true), 600)); } catch { finish(false); }
   });
-  toast(res ? '✓ ' + tr('gmaps_key_ok') : tr('gmaps_key_bad'));
+  toast(res ? '✓ ' + tr('gmaps_key_ok') : res === null ? tr('gmaps_load_fail') : tr('gmaps_key_bad'));
 }
 // Google Maps directions links take at most 11 points (origin + 9 waypoints + destination): longer routes are split into parts that share the joint point.
 function gmapsLinks(ll) {
@@ -689,6 +689,7 @@ async function loadCovers() {
   await Promise.all([worker(), worker(), worker()]);
 }
 const TAB_ICON = { route: '🧭', flights: '✈️', restaurants: '🍽', attractions: '🎯', hotels: '🏨', contacts: '📞', docs: '📄', members: '👥' };
+const NAV_MAIN = ['route', 'flights', 'hotels'];
 const TABS = ['route', 'flights', 'restaurants', 'attractions', 'hotels', 'contacts', 'docs', 'members'];
 const kv = (k, v) => (v ? `<div class="kv"><span class="k">${tr(k)}</span><span class="v">${v}</span></div>` : '');
 const linkTo = (u) => { const x = safeUrl(u); return x ? `<a href="${esc(x)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(new URL(x).hostname)}</a>` : esc(u); };
@@ -751,7 +752,7 @@ function tabContent() {
       `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span></h4></summary>`
         + (arrF && grp.date === aDay ? airRow(arrF, true) : '') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + (retF && grp.date === rDay ? airRow(retF, false) : '') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
-    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}${S.stops.length ? `<div class="row" style="margin:8px 0 0"><button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button></div>` : ''}${body}${add('stops')}`;
+    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div>${S.stops.length ? `<div class="row" style="margin:0"><button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button></div>` : ''}${body}${add('stops')}</div>`;
   }
   if (S.tab === 'flights') {
     const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
@@ -779,7 +780,7 @@ function viewTrip() {
   return header(S.trip.name, 'home') + banner() +
     `<div class="tripmeta"><div class="tm-info">${chips(S.trip.countries)}${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
       <div class="tm-act"><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
-    <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}"><i>${TAB_ICON[x]}</i><span>${tr(x)}</span></button>`).join('')}</div>` + tabContent();
+    ` + tabContent() + `<nav class="bnav">${NAV_MAIN.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}"><i>${TAB_ICON[x]}</i><span>${tr(x)}</span></button>`).join('')}<button data-act="moreMenu" class="${NAV_MAIN.includes(S.tab) ? '' : 'on'}"><i>⋯</i><span>${tr('more')}</span></button></nav>`;
 }
 function viewSettings() {
   return header(tr('settings'), 'back') + `<div class="card">
@@ -895,9 +896,10 @@ function mapBlock(extra = '') {
   const days = mapDays(S.stops, S.flights);
   if (!S.stops.some(coords) && !S.flights.length) return '';
   if (S.mapDay !== 'all' && !days.includes(S.mapDay)) S.mapDay = 'all';
-  const opts = [`<option value="all" ${S.mapDay === 'all' ? 'selected' : ''}>${tr('whole_trip')}</option>`]
-    .concat(days.map((d) => `<option value="${d}" ${S.mapDay === d ? 'selected' : ''}>${esc(dayLabel(d))}</option>`));
-  return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select>${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
+  const cur = S.mapDay === 'all' ? tr('whole_trip') : dayLabel(S.mapDay);
+  const items = [['all', tr('whole_trip')]].concat(days.map((d) => [d, dayLabel(d)]));
+  const menu = items.map(([d, l]) => `<button type="button" data-act="pickDay" data-v="${d}" class="${S.mapDay === d ? 'on' : ''}">${esc(l)}</button>`).join('');
+  return `<div class="mapwrap"><div class="mapbar"><button type="button" id="daybtn" class="daybtn" data-act="dayMenu" aria-label="${tr('route')}"><span>${esc(cur)}</span><em>▾</em></button>${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="daymenu" class="daymenu" hidden>${menu}</div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
 async function airportPos(q) {
   await loadAirports();
@@ -1079,7 +1081,10 @@ document.addEventListener('click', (e) => {
     newTrip: createTrip, joinForm, editTrip, briefing, askAI: askTripAI, invite: createInvite,
     settings: () => { S.prev = S.view; S.view = 'settings'; render(); },
     back: () => { S.view = S.prev === 'trip' && S.tripId ? 'trip' : 'home'; render(); },
-    tab: () => { S.tab = v; render(); },
+    tab: () => { const d = $('#dlg'); if (d.open) { d.onclose = null; try { d.close(); } catch { d.removeAttribute('open'); } } S.tab = v; render(); },
+    moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}</div>`),
+    pickDay: () => { S.mapDay = v; $('#daymenu')?.setAttribute('hidden', ''); const b = $('#daybtn'); if (b) b.firstChild.textContent = v === 'all' ? tr('whole_trip') : dayLabel(v); initMap(); },
+    dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     forceUpdate: async () => {
       toast(tr('loading'));

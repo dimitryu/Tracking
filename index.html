@@ -10,10 +10,9 @@
 <title>Trips</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-:root{--bg:#f5f7f8;--card:#fff;--ink:#14232a;--muted:#5f7078;--brand:#0e7c86;--brand-ink:#fff;--line:#e3e9ec;--danger:#c0392b;--r:16px}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1a1e;--card:#172429;--ink:#e8f0f2;--muted:#93a6ad;--line:#25363c}}
+:root{--bg:#0f1720;--card:#18232f;--ink:#e8eef5;--muted:#8aa0b3;--brand:#2dd4bf;--brand-ink:#06201c;--line:#243342;--danger:#ef6a5b;--r:16px;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,'Segoe UI',Arial,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+body{margin:0;padding-bottom:calc(74px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,'Segoe UI',Arial,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
 #app{max-width:720px;margin:0 auto;padding:0 14px 40px}
 header.top{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 0 10px}
 header.top h1{font-size:1.25rem;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -81,6 +80,19 @@ img.photo{width:100%;max-height:190px;object-fit:cover;border-radius:12px;margin
 .gmlinks .btn{white-space:nowrap}
 .sc{padding:10px 14px}.sc>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px}.sc>summary::-webkit-details-marker{display:none}.sc>summary h3{margin:0;flex:1;font-size:1rem}.sc>summary::after{content:'▾';color:var(--brand);font-size:1.1rem}.sc[open]>summary::after{content:'▴'}.sc[open]>summary{margin-bottom:8px}
 .dg>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;margin-top:14px}.dg>summary::-webkit-details-marker{display:none}.dg>summary h4{margin:0;color:var(--brand);flex:1}.dg>summary::after{content:'▾';color:var(--brand)}.dg:not([open])>summary::after{content:'▸'}
+</style>
+<style>
+.bnav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:space-around;background:#0b1118;border-top:1px solid var(--line);padding:6px 6px calc(8px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+.bnav button{flex:1;border:0;background:none;color:#7d92a5;font:inherit;font-size:.72rem;display:flex;flex-direction:column;align-items:center;gap:1px;padding:4px 0;cursor:pointer}
+.bnav button i{font-style:normal;font-size:1.35rem}.bnav button.on{color:var(--brand);font-weight:700}
+.sheet{background:#18232f;border-radius:24px 24px 0 0;margin:-18px -14px 0;padding:10px 14px 24px;position:relative;z-index:1;min-height:40vh;box-shadow:0 -6px 18px #0006}
+.grab{width:40px;height:4px;border-radius:4px;background:#475a6b;margin:0 auto 10px}
+.sheet .card{background:#1f2d3b;box-shadow:none}
+.mapwrap{margin:0 -14px 0}.mapwrap #map{border-radius:0;margin:6px 0 0;height:min(48vh,420px);box-shadow:none}.mapbar{padding:0 14px}#mapsum{padding:0 14px}
+.daybtn{flex:1;min-width:0;display:flex;justify-content:space-between;align-items:center;gap:6px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:8px 12px;font:inherit;font-size:.85rem;cursor:pointer}
+.daymenu{margin:6px 14px 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px;max-height:42vh;overflow:auto;display:flex;flex-direction:column;gap:2px}.daymenu[hidden]{display:none}
+.daymenu button{border:0;background:none;color:var(--ink);text-align:start;padding:9px 10px;border-radius:10px;font:inherit;font-size:.85rem;cursor:pointer}.daymenu button.on{background:var(--brand);color:var(--brand-ink);font-weight:700}
+.moregrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 </style>
 </head>
 <body>

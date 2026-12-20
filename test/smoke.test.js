@@ -59,41 +59,46 @@ test('home lists trip with countries, RTL for Hebrew', async () => {
   assert.match(app().textContent, /Italy & France/);
   assert.match(app().textContent, /France/);
 });
+async function goTab(t) {
+  let b = app().querySelector(`[data-act="tab"][data-v="${t}"]`);
+  if (!b) { app().querySelector('[data-act="moreMenu"]').click(); await tick(); b = document.querySelector(`#dlg [data-v="${t}"]`); }
+  b.click(); await tick();
+}
 test('trip view: guide sees add button, html is escaped', async () => {
   app().querySelector('[data-act="open"]').click(); await tick();
   assert.match(app().textContent, /Colosseum/);
   assert.ok(app().querySelector('[data-act="add"][data-kind="stops"]'));
-  app().querySelector('[data-v="restaurants"]').click(); await tick();
-  assert.ok(!app().querySelector('b'), 'user text must not become markup');
+  await goTab('restaurants');
+  assert.ok(!app().querySelector('b'), 'user text must not become markup: ' + (app().querySelector('b')?.parentElement?.outerHTML || '').slice(0, 300));
   assert.match(app().textContent, /Trattoria <b>X<\/b>/);
 });
 test('route is grouped by day with day numbers and unscheduled group', async () => {
-  app().querySelector('[data-v="route"]').click(); await tick();
+  await goTab('route');
   assert.match(app().textContent, /יום 2/);
   assert.match(app().textContent, /ללא תאריך/);
   assert.match(app().textContent, /09:00/);
 });
 test('route tab: map day selector, visited toggle for guide', async () => {
-  app().querySelector('[data-v="route"]').click(); await tick();
-  assert.ok(app().querySelector('select[data-map="day"]'), 'map day selector');
+  await goTab('route');
+  assert.ok(app().querySelector('#daybtn'), 'map day selector');
   assert.ok(app().querySelector('[data-act="visit"]'), 'visited button');
   assert.ok(app().querySelector('[data-act="buildDay"]'), 'AI day planner button');
 });
 test('place cards have details/listen icons and add-to-route (guide)', async () => {
-  app().querySelector('[data-v="restaurants"]').click(); await tick();
+  await goTab('restaurants');
   assert.ok(app().querySelector('[data-act="explain"][data-kind="places"]'));
   assert.ok(app().querySelector('[data-act="listen"][data-kind="places"]'));
   assert.ok(app().querySelector('[data-act="toRoute"]'));
 });
 test('multiple phones: each is a tel link and Call opens a chooser', async () => {
-  app().querySelector('[data-v="restaurants"]').click(); await tick();
+  await goTab('restaurants');
   const links = [...app().querySelectorAll('a[href^="tel:"]')].map((a) => a.getAttribute('href'));
   assert.ok(links.includes('tel:+3906123') && links.includes('tel:0501112222'), links.join());
   assert.ok(app().querySelector('details.callmenu .menu a[href="tel:0501112222"]'));
   assert.match(app().textContent, /טלפונים/);
 });
 test('place card: labeled fields, safe links, https-only photo, version badge', async () => {
-  app().querySelector('[data-v="restaurants"]').click(); await tick();
+  await goTab('restaurants');
   const txt = app().textContent;
   assert.match(txt, /עיר/); assert.match(txt, /Rome/); assert.match(txt, /טלפונ/); assert.match(txt, /כתובת/); assert.match(txt, /מדינה/);
   assert.equal(app().querySelectorAll('a[href^="javascript"]').length, 0);
@@ -102,15 +107,15 @@ test('place card: labeled fields, safe links, https-only photo, version badge', 
   assert.match(document.querySelector('#ver').textContent, /^v\d+\.\d+\.\d+$/);
 });
 test('documents: tab lists visible docs; cards show attachment button with count', async () => {
-  app().querySelector('[data-v="flights"]').click(); await tick();
+  await goTab('flights');
   assert.match(app().querySelector('[data-act="docs"][data-kind="flights"]').textContent, /1/);
-  app().querySelector('[data-v="docs"]').click(); await tick();
+  await goTab('docs');
   assert.match(app().textContent, /ticket\.pdf/);
 });
 test('flights tab shows flight card; guide sees cover button but no start-trip button', async () => {
   assert.ok(!app().querySelector('[data-act="startTrip"]'));
   assert.ok(app().querySelector('[data-act="cover"]'));
-  app().querySelector('[data-v="flights"]').click(); await tick();
+  await goTab('flights');
   assert.match(app().textContent, /TLV → FCO/);
   assert.match(app().textContent, /LY381/);
 });
