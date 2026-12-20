@@ -864,13 +864,13 @@ function mapBlock(extra = '') {
   return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select>${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
 async function airportPos(q) {
-  let c; try { c = JSON.parse(localStorage.getItem('geo.air3') || '{}'); } catch { c = {}; }
+  let c; try { c = JSON.parse(localStorage.getItem('geo.air4') || '{}'); } catch { c = {}; }
   const key = String(q).trim().toLowerCase();
   if (c[key]) return c[key];
   const g = await geocodeAirport(q);
   if (!g) return null;
   c[key] = [g.lat, g.lon];
-  try { localStorage.setItem('geo.air3', JSON.stringify(c)); } catch { /* ignore */ }
+  try { localStorage.setItem('geo.air4', JSON.stringify(c)); } catch { /* ignore */ }
   return c[key];
 }
 // Items saved before they were geocoded get a position on demand (cached on this device; Nominatim allows ~1 request/second).

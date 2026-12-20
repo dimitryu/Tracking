@@ -16,28 +16,40 @@ export async function geocode(query, lang = 'en', opts = {}) {
   }
 }
 
-// Airports: look at several hits, keep only real aerodromes and always prefer the "International" one (or the one with an IATA code).
+// Airports: collect real aerodromes from several searches (by name, by IATA code, and by "airport" around the city) and pick the
+// international one; if none is international, the one closest to the city. Hebrew / Russian / "City (TBS)" texts are handled too.
+const INTL_RE = /international|intl|საერთაშორისო|международн|בינלאומי|internacional|internationale/i;
+const isIntl = (h) => INTL_RE.test(Object.values(h.namedetails || {}).join(' ') + ' ' + (h.display_name || '').split(',')[0]);
+const km = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lon - b.lon) * 111 * Math.cos((a.lat * Math.PI) / 180));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function nominatim(params) {
+  try {
+    const res = await fetch('https://nominatim.openstreetmap.org/search?format=json&extratags=1&namedetails=1&accept-language=en&' + params, { headers: { Accept: 'application/json' } });
+    return res.ok ? await res.json() : [];
+  } catch { return []; }
+}
+const aero = (hits) => hits.filter((h) => h.class === 'aeroway' && h.type === 'aerodrome').map((h) => ({ ...h, lat: parseFloat(h.lat), lon: parseFloat(h.lon) }));
 export async function geocodeAirport(text) {
   const base = String(text || '').trim();
   if (!base) return null;
-  const core = base.replace(/international|intl|airport|aeroport|аэропорт|международный|נמל התעופה|נמל תעופה|שדה התעופה|בינלאומי/gi, ' ').replace(/\s+/g, ' ').trim() || base;
-  const queries = [`${core} International Airport`, `${base} airport`].filter((q, i, a) => a.indexOf(q) === i);
-  const cands = [];
-  for (let i = 0; i < queries.length; i++) {
-    if (i) await new Promise((r) => setTimeout(r, 1100));
-    try {
-      const url = 'https://nominatim.openstreetmap.org/search?format=json&limit=8&extratags=1&namedetails=1&accept-language=en&q=' + encodeURIComponent(queries[i]);
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!res.ok) continue;
-      (await res.json()).filter((h) => h.class === 'aeroway' && h.type === 'aerodrome').forEach((h) => cands.push(h));
-    } catch { /* try the next query */ }
-    if (cands.some(isIntl)) break;
+  const code = (base.match(/\b([A-Z]{3})\b/) || [])[1] || '';
+  const core = base.replace(/\([^)]*\)/g, ' ').replace(/international|intl|airport|aeroport|аэропорт|международный|נמל התעופה|נמל תעופה|שדה התעופה|בינלאומי/gi, ' ').replace(/\s+/g, ' ').trim() || base;
+  const q = (x) => 'limit=8&q=' + encodeURIComponent(x);
+  let cands = aero(await nominatim(q(`${core} International Airport`)));
+  if (!cands.some(isIntl) && code) { await wait(1100); cands = cands.concat(aero(await nominatim(q(`${code} airport ${core}`)))); }
+  // the city itself, then every airport inside a box around it
+  await wait(1100);
+  const [city] = await nominatim('limit=1&q=' + encodeURIComponent(core));
+  const c = city ? { lat: parseFloat(city.lat), lon: parseFloat(city.lon) } : null;
+  if (c && !cands.some(isIntl)) {
+    await wait(1100);
+    const d = 0.45;
+    cands = cands.concat(aero(await nominatim(`limit=15&bounded=1&viewbox=${c.lon - d},${c.lat + d},${c.lon + d},${c.lat - d}&q=airport`)));
   }
+  if (c) cands = cands.filter((h) => km(h, c) < 120);
   if (!cands.length) return null;
-  const best = cands.find(isIntl) || cands.find((h) => h.extratags?.iata) || cands[0];
-  return { lat: parseFloat(best.lat), lon: parseFloat(best.lon), display: best.display_name };
-}
-const INTL_RE = /international|intl|საერთაშორისო|международн|בינלאומי|internacional|internationale/i;
-function isIntl(h) {
-  return INTL_RE.test(Object.values(h.namedetails || {}).join(' ') + ' ' + (h.display_name || '').split(',')[0]);
+  const byDist = (a, b) => (c ? km(a, c) - km(b, c) : 0);
+  const intl = cands.filter(isIntl).sort(byDist);
+  const best = intl[0] || cands.filter((h) => h.extratags?.iata).sort(byDist)[0] || cands.sort(byDist)[0];
+  return { lat: best.lat, lon: best.lon, display: best.display_name };
 }
