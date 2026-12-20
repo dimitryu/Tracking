@@ -77,7 +77,8 @@ service cloud.firestore {
       // Live location: everyone in the trip sees it, but each person writes only their own.
       match /locations/{uid} {
         allow read: if isMember(tripId);
-        allow write: if isMember(tripId) && request.auth.uid == uid;
+        allow create, update: if isMember(tripId) && request.auth.uid == uid;
+        allow delete: if isGuide(tripId) || (isMember(tripId) && request.auth.uid == uid);
       }
 
       match /{coll}/{id} {

@@ -681,11 +681,12 @@ function openDocs(attStr) {
 }
 
 /* ---------- trip management ---------- */
-async function deleteTrip() {
-  if (!confirm(tr('confirm_delete_trip'))) return;
-  const tripRef = db.collection('trips').doc(S.tripId);
+async function deleteTrip(id = S.tripId) {
+  const nm = (S.trips.find((x) => x.id === id) || S.trip || {}).name || '';
+  if (!confirm(`${tr('confirm_delete_trip')}${nm ? '\n«' + nm + '»' : ''}`)) return;
+  const tripRef = db.collection('trips').doc(id);
   try {
-    for (const c of ['stops', 'places', 'contacts', 'flights', 'docs', 'docfiles']) {
+    for (const c of ['stops', 'places', 'contacts', 'flights', 'docs', 'docfiles', 'messages', 'expenses', 'locations']) {
       const snap = await tripRef.collection(c).get();
       for (let i = 0; i < snap.docs.length; i += 400) { const b = db.batch(); snap.docs.slice(i, i + 400).forEach((d) => b.delete(d.ref)); await b.commit(); }
     }
@@ -693,7 +694,7 @@ async function deleteTrip() {
     const b = db.batch(); ms.docs.filter((d) => d.id !== uid()).forEach((d) => b.delete(d.ref)); await b.commit();
     await tripRef.delete();
     await tripRef.collection('members').doc(uid()).delete();
-    toast(tr('trip_deleted')); goHome();
+    toast(tr('trip_deleted')); if (S.view === 'trip' || S.tripId === id) goHome(); else render();
   } catch { toast(tr('error')); }
 }
 async function leaveThisTrip() {
@@ -729,7 +730,7 @@ function viewHome() {
     return `<div class="tile ${own ? 'has' : ''}" data-act="open" data-id="${x.id}" data-country="${own ? '' : esc(c)}" style="--h:${hueOf(c || x.name)}" tabindex="0" role="button">
       <img class="cover" alt="" ${own ? `src="${esc(x.cover)}"` : 'hidden'} referrerpolicy="no-referrer">
       <div class="shade"></div>
-      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc([(x.countries || []).join(' · '), dates].filter(Boolean).join(' · '))}</div></div></div>`;
+      <div class="meta"><h3>${esc(x.name)}</h3><div class="sub">${esc([(x.countries || []).join(' · '), dates].filter(Boolean).join(' · '))}</div></div>${x.role === 'guide' ? `<button class="tdel" data-act="delTripHome" data-id="${x.id}" title="${tr('delete_trip')}" aria-label="${tr('delete_trip')}">🗑</button>` : ''}</div>`;
   };
   const sortBar = S.trips.length > 1 ? `<div class="row" style="align-items:center;margin:10px 0"><label for="sort" class="muted" style="margin:0">${tr('sort_by')}</label><select id="sort" data-set="sort"><option value="date" ${S.sort === 'date' ? 'selected' : ''}>${tr('sort_date')}</option><option value="alpha" ${S.sort === 'alpha' ? 'selected' : ''}>${tr('sort_alpha')}</option></select></div>` : '';
   const grid = S.trips.length ? `${sortBar}<div class="tiles">${sorted.map(tile).join('')}</div>` : `<p class="muted">${tr('no_trips')}</p>`;
@@ -1261,7 +1262,7 @@ document.addEventListener('click', (e) => {
     toggleAll: () => { if (S.openStops.size) S.openStops.clear(); else S.stops.forEach((x) => S.openStops.add(x.id)); render(); },
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
-    leaveTrip: leaveThisTrip, delTrip: deleteTrip,
+    leaveTrip: leaveThisTrip, delTrip: () => deleteTrip(), delTripHome: () => deleteTrip(id),
     contactMenu: () => contactMenu(kind, id),
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
     cover: () => coverDialog(id), coverFor: () => coverDialog(id),
