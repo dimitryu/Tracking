@@ -251,6 +251,8 @@ async function setRole(memberUid, role) {
 }
 async function removeMember(memberUid) {
   if (!canDemote(S.members, memberUid)) { toast(tr('last_guide')); return; }
+  const m = S.members.find((x) => x.uid === memberUid || x.id === memberUid);
+  if (!confirm(`${tr('delete')}: ${m?.name || ''}?`)) return;
   try { await db.doc(`trips/${S.tripId}/members/${memberUid}`).delete(); } catch { toast(tr('error')); }
 }
 
@@ -382,7 +384,8 @@ async function editItem(kind, id) {
   if (v) saveItem(kind, id, v);
 }
 async function delItem(kind, id) {
-  if (!confirm(tr('delete') + '?')) return;
+  const it = listFor(kind).find((x) => x.id === id);
+  if (!confirm(`${tr('delete')}: ${it?.name || it?.number || ''}?`)) return;
   try { await db.doc(`trips/${S.tripId}/${kind}/${id}`).delete(); } catch { toast(tr('error')); }
 }
 async function moveStop(id, dir) {
@@ -562,7 +565,8 @@ async function viewDoc(id) {
   } catch { toast(tr('error')); }
 }
 async function removeDoc(id) {
-  if (!confirm(tr('delete') + '?')) return;
+  const dd = S.docs.find((x) => x.id === id);
+  if (!confirm(`${tr('delete')}: ${dd?.name || ''}?`)) return;
   const tripRef = db.collection('trips').doc(S.tripId);
   const b = db.batch();
   b.delete(tripRef.collection('docs').doc(id)); b.delete(tripRef.collection('docfiles').doc(id));
@@ -707,7 +711,8 @@ function tabContent() {
     let n = -1;
     const body = S.stops.length ? groupByDay(S.stops).map((grp) =>
       `<h4 style="margin:16px 0 0;color:var(--brand)">${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')}</h4>` + grp.items.map((s) => itemCard('stops', s, ++n)).join('')).join('') : `<p class="muted">${tr('empty')}</p>`;
-    return `${g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : ''}${mapBlock()}${body}${add('stops')}`;
+    const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
+    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}${body}${add('stops')}`;
   }
   if (S.tab === 'flights') {
     const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
@@ -732,9 +737,8 @@ function tabContent() {
 function viewTrip() {
   if (!S.trip) return header(tr('loading'), 'home');
   return header(S.trip.name, 'home') + banner() +
-    `<div>${chips(S.trip.countries)}<span class="chip">${tr(myRole() || 'traveler')}</span></div>
-    ${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate, { day: 'numeric', month: 'long', year: 'numeric' }))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate, { day: 'numeric', month: 'long', year: 'numeric' })) : ''}</div>` : ''}
-    <div class="row" style="margin:8px 0"><button class="btn sm sec" data-act="askAI">✨ ${tr('ask_ai')}</button>${isGuide() ? `<button class="btn sm sec" data-act="editTrip">${tr('edit')}</button>${`<button class="btn sm sec" data-act="cover" data-id="${S.tripId}">🖼 ${tr('cover_photo')}</button>`}` : ''}</div>
+    `<div class="tripmeta"><div class="tm-info">${chips(S.trip.countries)}${S.trip.startDate ? `<div class="muted">${esc(fmtDate(S.trip.startDate))}${S.trip.endDate ? ' → ' + esc(fmtDate(S.trip.endDate)) : ''}</div>` : ''}</div>
+      <div class="tm-act"><button class="ibtn" data-act="askAI" title="${tr('ask_ai')}" aria-label="${tr('ask_ai')}">✨</button>${isGuide() ? `<button class="ibtn" data-act="editTrip" title="${tr('edit')}" aria-label="${tr('edit')}">✏️</button><button class="ibtn" data-act="cover" data-id="${S.tripId}" title="${tr('cover_photo')}" aria-label="${tr('cover_photo')}">🖼</button>` : ''}</div></div>
     <div class="tabs">${TABS.map((x) => `<button data-act="tab" data-v="${x}" class="${S.tab === x ? 'on' : ''}">${tr(x)}</button>`).join('')}</div>` + tabContent();
 }
 function viewSettings() {
@@ -847,22 +851,22 @@ async function applyPlan(date, plan) {
 }
 /* ---------- route map ---------- */
 const AIR_RE = /airport|аэропорт|נמל|שדה/i;
-function mapBlock() {
+function mapBlock(extra = '') {
   const days = mapDays(S.stops, S.flights);
   if (!S.stops.some(coords) && !S.flights.length) return '';
   if (S.mapDay !== 'all' && !days.includes(S.mapDay)) S.mapDay = 'all';
   const opts = [`<option value="all" ${S.mapDay === 'all' ? 'selected' : ''}>🗺 ${tr('whole_trip')}</option>`]
     .concat(days.map((d) => `<option value="${d}" ${S.mapDay === d ? 'selected' : ''}>${esc(dayLabel(d))}</option>`));
-  return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select><span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
+  return `<div class="mapwrap"><div class="mapbar"><select data-map="day" aria-label="${tr('route')}">${opts.join('')}</select>${extra}<span id="gmaps" class="gmlinks" hidden></span></div><div id="mapsum" class="muted"></div><div id="map"></div><div id="legend"></div></div>`;
 }
 async function airportPos(q) {
-  let c; try { c = JSON.parse(localStorage.getItem('geo.air') || '{}'); } catch { c = {}; }
+  let c; try { c = JSON.parse(localStorage.getItem('geo.air2') || '{}'); } catch { c = {}; }
   const key = String(q).trim().toLowerCase();
   if (c[key]) return c[key];
-  const g = await geocode(AIR_RE.test(q) ? q : q + ' airport', 'en');
+  const g = await geocode(AIR_RE.test(q) ? q : q + ' airport', 'en', { airport: true });
   if (!g) return null;
   c[key] = [g.lat, g.lon];
-  try { localStorage.setItem('geo.air', JSON.stringify(c)); } catch { /* ignore */ }
+  try { localStorage.setItem('geo.air2', JSON.stringify(c)); } catch { /* ignore */ }
   return c[key];
 }
 // Items saved before they were geocoded get a position on demand (cached on this device; Nominatim allows ~1 request/second).
@@ -990,7 +994,7 @@ async function initMap() {
   if (legend) legend.innerHTML = gHint + hint + doneChip + (S.mapDay === 'all' && dates.length > 1 ? dates.map((d, i) => `<span class="chip"><i class="dot" style="background:${DAY_COLORS[i % DAY_COLORS.length]}"></i>${esc(dayLabel(d))}</span>`).join('') : '');
   if (gm) {
     const links = gmapsLinks(ll);
-    gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">${tr('open_gmaps')}${links.length > 1 ? ` ${i + 1}/${links.length}` : ''}</a>`).join(' ');
+    gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">Google Maps${links.length > 1 ? ` ${i + 1}/${links.length}` : ''} ↗</a>`).join(' ');
     gm.hidden = !links.length;
   }
 }
