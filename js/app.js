@@ -69,6 +69,21 @@ function showHtml(html) {
   d.innerHTML = `<form method="dialog">${html}<div class="row" style="margin-top:14px"><button class="btn sec" value="close">${tr('close')}</button></div></form>`;
   d.onclose = null; d.returnValue = ''; d.showModal(); trackDlg();
 }
+// Progress dialog for long AI jobs: steps advance by time (the model gives no real progress), with an elapsed timer.
+function progressDlg(keys) {
+  const t0 = Date.now(); let cur = 0;
+  const at = [0, 2, 9, 30]; // seconds at which each step starts
+  const paint = () => {
+    const sec = Math.floor((Date.now() - t0) / 1000);
+    cur = Math.min(keys.length - 1, at.reduce((a, v, i) => (sec >= v ? i : a), 0));
+    const el = $('#pgbox'); if (!el) return;
+    el.innerHTML = keys.map((k, i) => `<div class="pgrow ${i < cur ? 'done' : i === cur ? 'now' : ''}"><span>${i < cur ? '✓' : i === cur ? '⏳' : '○'}</span>${tr(k)}</div>`).join('') + `<div class="pgbar"><i></i></div><p class="muted" style="text-align:center">${tr('pg_elapsed')}: ${sec} ${tr('sec_short')}</p>`;
+  };
+  showHtml(`<h3>✨ ${tr('build_day')}</h3><div id="pgbox"></div><p class="muted">${tr('pg_wait_hint')}</p>`);
+  paint();
+  const id = setInterval(paint, 500);
+  return { stop: () => clearInterval(id) };
+}
 function showText(title, text, speakIt = true) {
   showHtml(`<h3>${esc(title)}</h3><p style="white-space:pre-wrap">${esc(text)}</p>${speakIt ? `<button type="button" class="btn sm" id="dlg-speak">🔊 ${tr('briefing')}</button>` : ''}`);
   const b = $('#dlg-speak');
@@ -877,10 +892,11 @@ Rules:
 4. Never invent places; if unsure a place exists, leave it out.
 Reply with ONLY this JSON, no other text:
 {"summary":"1-2 sentences","plan":[{"ref":"stop:ID | place:ID | new","name":"","time":"HH:MM","durationMin":60,"travelMinFromPrev":15,"address":"","city":"","type":"restaurant|attraction","why":"short reason"}],"tips":"short practical tips for the day"}`;
-  toast(tr('plan_working'));
+  const prog = progressDlg(['pg_collect', 'pg_ask', 'pg_web', 'pg_order']);
   let text;
   try { text = await askAI(prompt, S.lang, aiKey(), aiProvider(), { maxTokens: 3500, json: true, web: true }); }
-  catch (e) { toast(tr('error') + ': ' + e.message); return; }
+  catch (e) { prog.stop(); toast(tr('error') + ': ' + e.message); return; }
+  prog.stop();
   const plan = normalizePlan(extractJson(text), { stopIds: S.stops.map((x) => x.id), placeIds: S.places.map((x) => x.id) });
   if (!plan.items.length) { showText(tr('build_day'), text || tr('plan_failed'), false); return; }
   const nm = (i) => i.name || (i.kind === 'stop' ? S.stops.find((x) => x.id === i.id)?.name : S.places.find((x) => x.id === i.id)?.name) || '';
