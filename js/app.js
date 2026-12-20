@@ -38,6 +38,33 @@ let rafId;
 function render() { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(draw); }
 
 /* ---------- dialogs ---------- */
+// Date/time fields: text inputs in dd/mm/yyyy and 24h hh:mm (native pickers follow the browser locale), 📅 opens the native picker.
+function wireDateFields(root) {
+  root.querySelectorAll('.dfield').forEach((w) => {
+    const hid = w.querySelector('input[type=hidden]'), dt = w.querySelector('.dtxt'), tt = w.querySelector('.ttxt'), nat = w.querySelector('.dnat');
+    const parseD = () => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(dt?.value || ''); if (!m) return ''; const iso = `${m[3]}-${m[2]}-${m[1]}`; const t = new Date(iso + 'T00:00:00'); return t.getFullYear() == m[3] && t.getMonth() + 1 == +m[2] && t.getDate() == +m[1] ? iso : null; };
+    const parseT = () => { const m = /^(\d{2}):(\d{2})$/.exec(tt?.value || ''); return m && +m[1] < 24 && +m[2] < 60 ? tt.value : (tt?.value ? null : ''); };
+    function sync() {
+      const d = dt ? parseD() : '', t = tt ? parseT() : '';
+      let bad = '';
+      if (dt && dt.value && d === null) bad = 'dd/mm/yyyy';
+      else if (d && w.dataset.min && d < w.dataset.min) bad = fmtDMY(w.dataset.min) + ' →';
+      else if (d && w.dataset.max && d > w.dataset.max) bad = '← ' + fmtDMY(w.dataset.max);
+      if (tt && tt.value && t === null) bad = 'hh:mm';
+      (dt || tt).setCustomValidity(bad);
+      const ty = w.dataset.type;
+      hid.value = ty === 'date' ? (d || '') : ty === 'time' ? (t || '') : (d ? d + (t ? 'T' + t : 'T00:00') : '');
+    }
+    if (dt) { dt.addEventListener('input', () => { dt.value = dt.value.replace(/[^\d/]/g, ''); const dg = dt.value.replace(/\D/g, '').slice(0, 8); dt.value = dg.length > 4 ? `${dg.slice(0, 2)}/${dg.slice(2, 4)}/${dg.slice(4)}` : dg.length > 2 ? `${dg.slice(0, 2)}/${dg.slice(2)}` : dg; sync(); }); }
+    if (tt) { tt.addEventListener('input', () => { const dg = tt.value.replace(/\D/g, '').slice(0, 4); tt.value = dg.length > 2 ? `${dg.slice(0, 2)}:${dg.slice(2)}` : dg; sync(); }); }
+    w.querySelector('.dpick')?.addEventListener('click', () => {
+      const cur = parseD(); if (cur) nat.value = cur;
+      try { nat.showPicker(); } catch { nat.focus(); nat.click(); }
+    });
+    nat?.addEventListener('change', () => { if (nat.value) { dt.value = fmtDMY(nat.value); sync(); } });
+    sync();
+  });
+}
 function openForm(title, fields, values = {}) {
   return new Promise((resolve) => {
     const d = $('#dlg');
@@ -49,10 +76,18 @@ function openForm(title, fields, values = {}) {
       else if (f.type === 'select') el = `<select name="${f.k}">${f.options.map(([val, lab]) => `<option value="${esc(val)}" ${values[f.k] === val ? 'selected' : ''}>${esc(lab)}</option>`).join('')}</select>`;
       else if (f.type === 'checks') el = `<div class="checks">${f.options.map(([val, lab]) => `<label class="chk"><input type="checkbox" name="${f.k}__${esc(val)}" ${(values[f.k] || []).includes(val) ? 'checked' : ''}> ${esc(lab)}</label>`).join('')}</div>`;
       else if (f.list) el = `<input name="${f.k}" list="dl_${f.k}" value="${v}" autocomplete="off" ${f.ph ? `placeholder="${esc(f.ph)}"` : ''}><datalist id="dl_${f.k}">${f.list.map((o) => `<option value="${esc(o)}"></option>`).join('')}</datalist>`;
+      else if (f.type === 'date' || f.type === 'datetime-local' || f.type === 'time') {
+        const raw = String(values[f.k] || ''), dm = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw), tm = /(\d{2}):(\d{2})/.exec(f.type === 'time' ? raw : raw.slice(10));
+        const hasD = f.type !== 'time', hasT = f.type !== 'date';
+        el = `<div class="dfield" data-type="${f.type}" ${f.min ? `data-min="${f.min}"` : ''} ${f.max ? `data-max="${f.max}"` : ''}><input type="hidden" name="${f.k}" value="${esc(raw)}">
+          ${hasD ? `<input type="text" class="dtxt" inputmode="numeric" maxlength="10" placeholder="dd/mm/yyyy" dir="ltr" autocomplete="off" value="${dm ? `${dm[3]}/${dm[2]}/${dm[1]}` : ''}" ${f.required ? 'required' : ''}><button type="button" class="btn sm sec dpick" aria-label="${tr('date')}">📅</button><input type="date" class="dnat" tabindex="-1" aria-hidden="true" ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''}>` : ''}
+          ${hasT ? `<input type="text" class="ttxt" inputmode="numeric" maxlength="5" placeholder="hh:mm" dir="ltr" autocomplete="off" value="${tm ? tm[1] + ':' + tm[2] : ''}" ${f.required && !hasD ? 'required' : ''}>` : ''}</div>`;
+      }
       else el = `<input name="${f.k}" type="${f.type || 'text'}" value="${v}" ${f.required ? 'required' : ''} ${f.mode ? `inputmode="${f.mode}"` : ''} ${f.step ? `step="${f.step}"` : ''} ${f.min ? `min="${f.min}"` : ''} ${f.max ? `max="${f.max}"` : ''} autocomplete="off">`;
       return `<label>${esc(f.label)}</label>${el}`;
     }).join('');
     d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${inputs}<div class="row" style="margin-top:14px"><button class="btn" value="ok">${tr('save')}</button><button class="btn sec" value="cancel" formnovalidate>${tr('cancel')}</button></div></form>`;
+    wireDateFields(d);
     d.returnValue = '';
     d.onclose = () => {
       if (d.returnValue !== 'ok') { resolve(null); return; }

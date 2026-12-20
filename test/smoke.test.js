@@ -122,6 +122,20 @@ test('flights tab shows flight card; guide sees cover button but no start-trip b
   assert.match(app().textContent, /TLV → FCO/);
   assert.match(app().textContent, /LY381/);
 });
+test('date fields: dd/mm/yyyy text input writes ISO to the hidden value and validates', async () => {
+  await goTab('route');
+  app().querySelector('[data-act="add"][data-kind="stops"]').click();
+  await tick();
+  const w = document.querySelector('#dlg .dfield[data-type="date"]');
+  assert.ok(w, 'date field rendered');
+  const txt = w.querySelector('.dtxt'), hid = w.querySelector('input[type=hidden]');
+  txt.value = '05012027'; txt.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(txt.value, '05/01/2027');
+  assert.equal(hid.value, '2027-01-05');
+  txt.value = '31/02/2027'; txt.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(hid.value, '');
+  assert.notEqual(txt.validationMessage, '');
+});
 test('switching language changes UI and direction', async () => {
   document.querySelector('[data-act="settings"]').click(); await tick();
   app().querySelector('[data-act="lang"][data-v="ru"]').click(); await tick();
