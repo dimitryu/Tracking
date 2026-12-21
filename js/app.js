@@ -641,6 +641,30 @@ async function uploadFile(att, file) {
   try { await b.commit(); toast(tr('uploaded')); } catch { toast(tr('error')); return; }
   setTimeout(() => { if ($('#dlg').open) openDocs(attStr); }, 400);
 }
+async function docBlob(id) {
+  const meta = S.docs.find((d) => d.id === id);
+  if (!meta) throw new Error('no doc');
+  let b64;
+  try { b64 = (await db.doc(`trips/${S.tripId}/docfiles/${id}`).get()).data().data; X.cacheDoc(S.tripId, id, meta, b64); } catch (err) { b64 = await X.cachedDoc(S.tripId, id); if (!b64) throw err; }
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const safe = SAFE_MIME.test(meta.mime || '');
+  return { meta, safe, blob: new Blob([bytes], { type: safe ? meta.mime : 'application/octet-stream' }) };
+}
+const clickLink = (url, o = {}) => { const a = document.createElement('a'); a.href = url; if (o.download) a.download = o.download; else { a.target = '_blank'; a.rel = 'noopener'; } document.body.appendChild(a); a.click(); a.remove(); };
+async function docAction(kind, id) {
+  try {
+    const { meta, safe, blob } = await docBlob(id);
+    const url = URL.createObjectURL(blob);
+    if (kind === 'open') { if (safe) clickLink(url); else clickLink(url, { download: meta.name }); }
+    else if (kind === 'download') clickLink(url, { download: meta.name });
+    else if (kind === 'share') {
+      const file = new File([blob], meta.name, { type: blob.type });
+      if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: meta.name }); } catch (e) { if (e.name !== 'AbortError') throw e; } }
+      else { clickLink(url, { download: meta.name }); window.open('https://wa.me/?text=' + encodeURIComponent(meta.name), '_blank', 'noopener'); toast(tr('share_fallback')); }
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch { toast(tr('error')); }
+}
 async function viewDoc(id) {
   const meta = S.docs.find((d) => d.id === id);
   if (!meta) return;
@@ -665,7 +689,7 @@ async function removeDoc(id) {
 function docRow(d, withLabel) {
   const can = isGuide() || d.ownerUid === uid();
   return `<div class="card"><b>${esc(d.name)}</b><div class="muted">${formatSize(d.size || 0)} · ${tr('uploaded_by')} ${esc(d.ownerName || '')}${withLabel ? ` · ${tr('attached_to')} ${esc(attLabel(d.attachedTo))}` : ''}</div>
-    <div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-dact="view" data-id="${d.id}" data-act="viewDoc">${tr('view')}</button>${can ? `<button type="button" class="btn sm danger" data-dact="del" data-id="${d.id}" data-act="delDoc">${tr('delete')}</button>` : ''}</div></div>`;
+    <div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-dact="open" data-id="${d.id}" data-act="docOpen">${tr('view')}</button><button type="button" class="btn sm sec" data-dact="download" data-id="${d.id}" data-act="docDownload" title="${tr('download')}" aria-label="${tr('download')}">⬇</button><button type="button" class="btn sm sec" data-dact="share" data-id="${d.id}" data-act="docShare" title="WhatsApp" aria-label="WhatsApp">💬 WhatsApp</button>${can ? `<button type="button" class="btn sm danger" data-dact="del" data-id="${d.id}" data-act="delDoc">${tr('delete')}</button>` : ''}</div></div>`;
 }
 function openDocs(attStr) {
   const atts = String(attStr).split(',');
@@ -676,7 +700,7 @@ function openDocs(attStr) {
   $('#docfile').onchange = (e) => uploadFile(att, e.target.files[0]);
   $('#dlg').querySelectorAll('[data-dact]').forEach((b) => {
     b.removeAttribute('data-act');
-    b.onclick = () => (b.dataset.dact === 'view' ? viewDoc(b.dataset.id) : removeDoc(b.dataset.id).then(() => setTimeout(() => { if ($('#dlg').open) openDocs(att); }, 400)));
+    b.onclick = () => (['open', 'download', 'share'].includes(b.dataset.dact) ? docAction(b.dataset.dact, b.dataset.id) : removeDoc(b.dataset.id).then(() => setTimeout(() => { if ($('#dlg').open) openDocs(att); }, 400)));
   });
 }
 
@@ -1262,7 +1286,7 @@ document.addEventListener('click', (e) => {
     },
     toggleAll: () => { if (S.openStops.size) S.openStops.clear(); else S.stops.forEach((x) => S.openStops.add(x.id)); render(); },
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
-    photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), delDoc: () => removeDoc(id),
+    photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), docOpen: () => docAction('open', id), docDownload: () => docAction('download', id), docShare: () => docAction('share', id), delDoc: () => removeDoc(id),
     leaveTrip: leaveThisTrip, delTrip: () => deleteTrip(), 
     contactMenu: () => contactMenu(kind, id),
     explain: () => explain(kind, id), listen: () => listen(kind, id), toRoute: () => addToRoute(id),
