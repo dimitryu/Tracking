@@ -127,6 +127,7 @@ export function mapDays(stops, flights) {
   const a = arrivalFlight(flights), r = returnFlight(flights);
   if (a?.arriveAt) set.add(a.arriveAt.slice(0, 10));
   if (r?.departAt) set.add(r.departAt.slice(0, 10));
+  (flights || []).forEach((f) => { const d = (f.direction === 'return' ? f.departAt : f.direction === 'outbound' ? f.arriveAt : '') || ''; if (d) set.add(d.slice(0, 10)); });
   return [...set].sort();
 }
 // Last outbound flight (its destination airport is where the trip starts); first return flight (its origin is where it ends).
@@ -134,6 +135,32 @@ export const arrivalFlight = (flights) => [...(flights || [])].filter((f) => f.d
   .sort((x, y) => (x.arriveAt || '').localeCompare(y.arriveAt || '')).pop() || null;
 export const returnFlight = (flights) => [...(flights || [])].filter((f) => f.direction === 'return' && f.from)
   .sort((x, y) => (x.departAt || '9').localeCompare(y.departAt || '9'))[0] || null;
+
+// Flights can be limited to some travelers (`who` = comma-separated uids; empty = everyone).
+export const whoList = (f) => String(f?.who || '').split(',').map((x) => x.trim()).filter(Boolean);
+// A member's own flights: those naming them; otherwise the "everyone" flights.
+function ownFlights(flights, uid, dir) {
+  const all = (flights || []).filter((f) => f.direction === dir);
+  const named = all.filter((f) => whoList(f).includes(uid));
+  return named.length ? named : all.filter((f) => !whoList(f).length);
+}
+// [first arrival date, first departure date] for one traveler; '' when unknown.
+export function memberWindow(flights, uid) {
+  const inn = ownFlights(flights, uid, 'outbound').map((f) => (f.arriveAt || '').slice(0, 10)).filter(Boolean).sort();
+  const out = ownFlights(flights, uid, 'return').map((f) => (f.departAt || '').slice(0, 10)).filter(Boolean).sort();
+  return { from: inn[0] || '', to: out[0] || '' };
+}
+// The trip lasts until the last return flight leaves.
+export const lastDeparture = (flights) => (flights || []).filter((f) => f.direction === 'return' && f.departAt).map((f) => f.departAt.slice(0, 10)).sort().pop() || '';
+// Who is in the country on `date`, who leaves that day, and whether the group is split at all.
+export function presence(flights, members, date) {
+  const win = (members || []).map((m) => ({ m, ...memberWindow(flights, m.uid) }));
+  const present = win.filter((w) => (!w.from || w.from <= date) && (!w.to || date <= w.to));
+  const leaving = win.filter((w) => w.to === date);
+  const staying = present.filter((w) => !w.to || w.to > date);
+  const split = new Set(win.map((w) => w.to).filter(Boolean)).size > 1 || new Set(win.map((w) => w.from).filter(Boolean)).size > 1;
+  return { present: present.map((w) => w.m), leaving: leaving.map((w) => w.m), staying: staying.map((w) => w.m), split, all: (members || []).length };
+}
 
 // Which hotel hosts a given day. Hotels carry checkIn/checkOut (YYYY-MM-DD); undated hotels are the fallback.
 // 'morning' = where the day starts (slept there last night), 'evening' = where the night is spent.

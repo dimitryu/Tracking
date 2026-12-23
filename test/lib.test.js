@@ -232,3 +232,23 @@ test('messenger links', () => {
   assert.equal(waHref('0049 170 123'), 'https://wa.me/49170123');
   assert.equal(tgHref('+34 600 111 222'), 'https://t.me/+34600111222');
 });
+
+import { memberWindow, lastDeparture, presence, whoList } from '../js/lib.js';
+test('split group: each traveler leaves on their own flight; trip ends with the last', () => {
+  const flights = [
+    { direction: 'outbound', arriveAt: '2026-12-29T10:00' },
+    { direction: 'return', departAt: '2027-01-04T09:00' },
+    { direction: 'return', departAt: '2027-01-08T20:00', who: 'u2' },
+  ];
+  assert.deepEqual(whoList(flights[2]), ['u2']);
+  assert.equal(memberWindow(flights, 'u1').to, '2027-01-04');
+  assert.equal(memberWindow(flights, 'u2').to, '2027-01-08');
+  assert.equal(lastDeparture(flights), '2027-01-08');
+  const m = [{ uid: 'u1' }, { uid: 'u2' }];
+  const p = presence(flights, m, '2027-01-04');
+  assert.equal(p.split, true);
+  assert.deepEqual(p.leaving.map((x) => x.uid), ['u1']);
+  assert.deepEqual(p.staying.map((x) => x.uid), ['u2']);
+  assert.deepEqual(presence(flights, m, '2027-01-06').present.map((x) => x.uid), ['u2']);
+  assert.equal(presence([{ direction: 'return', departAt: '2027-01-04T09:00' }], m, '2027-01-04').split, false);
+});

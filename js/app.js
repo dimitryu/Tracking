@@ -1,5 +1,5 @@
 import { t, dirFor, ttsLang, LANGS } from './i18n.js';
-import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, waHref, tgHref, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
+import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, memberWindow, lastDeparture, presence, whoList, waHref, tgHref, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
 import { geocode, geocodeAirport } from './geo.js';
@@ -327,6 +327,7 @@ const fieldsFor = (kind, type) => {
     f('direction', 'direction', { type: 'select', options: [['outbound', tr('outbound')], ['return', tr('return')], ['other', tr('other')]] }),
     f('airline', 'airline'), f('number', 'flight_no'), f('from', 'from', { list: airportOptions(), ph: tr('airport_ph') }), f('to', 'to', { list: airportOptions(), ph: tr('airport_ph') }),
     f('departAt', 'departs', { type: 'datetime-local' }), f('arriveAt', 'arrives', { type: 'datetime-local' }),
+    ...(S.members.length > 1 ? [{ k: 'who', label: tr('who_flies'), type: 'checks', options: S.members.map((m) => [m.uid, m.name || m.uid]) }] : []),
     f('code', 'booking_code'), f('notes', 'notes', { type: 'textarea' })];
   if (kind === 'stops') return [f('name', 'stop_name', { required: true }), f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' }), f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   if (kind === 'places') return [f('name', 'stop_name', { required: true }),
@@ -408,6 +409,7 @@ async function saveItem(kind, id, v) {
   if (manual) { mirror.lat = data.lat; mirror.lon = data.lon; }
   if (Object.keys(mirror).length) peers.forEach((r) => batch.update(r, mirror));
   try { await batch.commit(); } catch { toast(tr('error')); return null; } // text changes show everywhere at once (local snapshot)
+  if (kind === 'flights') syncEndSoon();
   if (!data.photo && !(old && old.photo)) autoPhoto(ref, { ...old, ...data });
   // The position follows the address in the background (also when the address was edited).
   const moved = !old || GEO_KEYS.some((k) => (old[k] || '') !== (data[k] || ''));
@@ -434,6 +436,16 @@ async function refreshPhoto(kind, id) {
   if (!u) { toast(tr('no_photo')); return; }
   try { await db.doc(`trips/${S.tripId}/${kind}/${id}`).update({ photo: u }); } catch { toast(tr('error')); }
 }
+const memName = (u) => (S.members.find((m) => m.uid === u) || {}).name || '';
+const namesOf = (arr) => arr.map((m) => esc(m.name || memName(m.uid) || '?')).join(', ');
+// The trip ends when the last traveler leaves: keep trip.endDate equal to the last return flight (guides only).
+function syncEndSoon() {
+  if (!isGuide()) return;
+  setTimeout(async () => {
+    const last = lastDeparture(S.flights);
+    if (last && S.trip && last !== S.trip.endDate) { try { await db.collection('trips').doc(S.tripId).update({ endDate: last }); toast(tr('end_date') + ': ' + fmtDMY(last)); } catch { /* ignore */ } }
+  }, 900);
+}
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
 async function addItem(kind) {
   if (kind === 'flights') await loadAirports();
@@ -444,14 +456,14 @@ async function addItem(kind) {
 async function editItem(kind, id) {
   if (kind === 'flights') await loadAirports();
   const it = listFor(kind).find((x) => x.id === id);
-  const v = await openForm(tr('edit'), fieldsFor(kind, it?.type), it);
+  const v = await openForm(tr('edit'), fieldsFor(kind, it?.type), kind === 'flights' ? { ...it, who: whoList(it) } : it);
   if (v && v.checkIn && v.checkOut && v.checkOut < v.checkIn) { toast(tr('check_out') + ' < ' + tr('check_in')); return; }
   if (v) saveItem(kind, id, v);
 }
 async function delItem(kind, id) {
   const it = listFor(kind).find((x) => x.id === id);
   if (!confirm(`${tr('delete')}: ${it?.name || it?.number || ''}?`)) return;
-  try { await db.doc(`trips/${S.tripId}/${kind}/${id}`).delete(); } catch { toast(tr('error')); }
+  try { await db.doc(`trips/${S.tripId}/${kind}/${id}`).delete(); if (kind === 'flights') syncEndSoon(); } catch { toast(tr('error')); }
 }
 async function moveStop(id, dir) {
   const list = sortedStops();
@@ -638,8 +650,9 @@ async function uploadFile(att, file) {
   const b = db.batch();
   b.set(ref, { ownerUid: uid(), ownerName: S.user.displayName || S.user.email || '', name, mime, size: blob.size, attachedTo: att, createdAt: FV.serverTimestamp() });
   b.set(tripRef.collection('docfiles').doc(ref.id), { ownerUid: uid(), data: await toBase64(blob) });
-  try { await b.commit(); toast(tr('uploaded')); } catch { toast(tr('error')); return; }
-  setTimeout(() => { if ($('#dlg').open) openDocs(attStr); }, 400);
+  try { await b.commit(); } catch { toast(tr('error')); return; }
+  try { $('#dlg').close(); } catch { $('#dlg').removeAttribute('open'); }
+  toast('✓ ' + tr('uploaded') + ': ' + name);
 }
 async function docBlob(id) {
   const meta = S.docs.find((d) => d.id === id);
@@ -829,7 +842,7 @@ function flightCard(f) {
   const g = isGuide();
   const btn = (act, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" data-kind="flights" data-id="${f.id}">${label}</button>`;
   return `<div class="card"><h3>✈️ ${esc(f.from)} → ${esc(f.to)} <span class="chip">${tr(f.direction || 'other')}</span></h3>
-    ${kv('airline', esc(f.airline))}${kv('flight_no', esc(f.number))}${kv('departs', esc(fmtDateTime(f.departAt)))}${kv('arrives', esc(fmtDateTime(f.arriveAt)))}${kv('booking_code', f.code ? `<b dir="ltr">${esc(f.code)}</b>` : '')}${kv('notes', f.notes ? `<span style="white-space:pre-wrap">${esc(f.notes)}</span>` : '')}
+    ${kv('airline', esc(f.airline))}${kv('flight_no', esc(f.number))}${kv('departs', esc(fmtDateTime(f.departAt)))}${kv('arrives', esc(fmtDateTime(f.arriveAt)))}${kv('who_flies_short', whoList(f).length ? esc(whoList(f).map(memName).filter(Boolean).join(', ')) : '')}${kv('booking_code', f.code ? `<b dir="ltr">${esc(f.code)}</b>` : '')}${kv('notes', f.notes ? `<span style="white-space:pre-wrap">${esc(f.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">${docBtn('flights', f.id)}${g ? btn('edit', tr('edit'), 'sec') + btn('del', tr('delete'), 'danger') : ''}</div></div>`;
 }
 function tabContent() {
@@ -839,15 +852,25 @@ function tabContent() {
   if (S.tab === 'expenses') return X.expensesView();
   if (S.tab === 'route') {
     let n = -1;
-    const arrF = arrivalFlight(S.flights), retF = returnFlight(S.flights);
-    const aDay = arrF?.arriveAt ? arrF.arriveAt.slice(0, 10) : null, rDay = retF?.departAt ? retF.departAt.slice(0, 10) : null;
+    const airDay = (f) => ((f.direction === 'outbound' ? f.arriveAt : f.departAt) || '').slice(0, 10);
+    const airFl = S.flights.filter((f) => (f.direction === 'outbound' && f.to && f.arriveAt) || (f.direction === 'return' && f.from && f.departAt));
     const groups = groupByDay(S.stops);
-    [aDay, rDay].filter(Boolean).forEach((d) => { if (!groups.some((x) => x.date === d)) groups.push({ date: d, items: [] }); });
+    airFl.map(airDay).forEach((d) => { if (d && !groups.some((x) => x.date === d)) groups.push({ date: d, items: [] }); });
     groups.sort((x, y) => (x.date || '9').localeCompare(y.date || '9'));
-    const airRow = (f, arriving) => `<div class="card air"><b>✈ ${esc(airportLabel(arriving ? f.to : f.from))}</b><div class="muted">${tr(arriving ? 'arrives' : 'departs')} ${esc(fmtDateTime(arriving ? f.arriveAt : f.departAt))}${f.number ? ' · ' + esc(f.number) : ''}</div></div>`;
+    const airRow = (f) => { const arriving = f.direction === 'outbound'; const w = whoList(f).map(memName).filter(Boolean); return `<div class="card air"><b>✈ ${esc(airportLabel(arriving ? f.to : f.from))}</b><div class="muted">${tr(arriving ? 'arrives' : 'departs')} ${esc(fmtDateTime(arriving ? f.arriveAt : f.departAt))}${f.number ? ' · ' + esc(f.number) : ''}</div>${w.length ? `<div class="who">👥 ${esc(w.join(', '))}</div>` : ''}</div>`; };
+    const dayWho = (date) => {
+      if (!date || S.members.length < 2) return '';
+      const p = presence(S.flights, S.members, date);
+      if (!p.split) return '';
+      const parts = [];
+      if (p.leaving.length) parts.push(`✈ ${tr('departing')}: ${namesOf(p.leaving)}`);
+      if (p.staying.length && p.staying.length < p.all) parts.push(`👥 ${tr('staying')}: ${namesOf(p.staying)}`);
+      else if (!p.leaving.length && p.present.length && p.present.length < p.all) parts.push(`👥 ${tr('staying')}: ${namesOf(p.present)}`);
+      return parts.length ? `<div class="who">${parts.join(' · ')}</div>` : '';
+    };
     const body = groups.length ? groups.map((grp) =>
-      `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span> ${X.wxHtml(grp.date)}</h4></summary>`
-        + (arrF && grp.date === aDay ? airRow(arrF, true) : '') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + (retF && grp.date === rDay ? airRow(retF, false) : '') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
+      `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span> ${X.wxHtml(grp.date)}</h4></summary>${dayWho(grp.date)}`
+        + airFl.filter((f) => f.direction === 'outbound' && airDay(f) === grp.date).map(airRow).join('') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + airFl.filter((f) => f.direction === 'return' && airDay(f) === grp.date).map(airRow).join('') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
     return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div>${S.stops.length || g ? `<div class="row addtop">${g ? addBtn('stops') : ''}${S.stops.length ? `<button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : ''}</div>` : ''}${body}</div>`;
   }
@@ -943,6 +966,13 @@ async function buildDay() {
     if (hm && he && hm.id !== he.id) parts.push('the group changes hotels today: include the transfer and the time to settle in');
     return parts.length ? 'Hotel events today: ' + parts.join('; ') + '.' : 'Hotel events today: none.';
   })();
+  const groupNote = (() => {
+    if (S.members.length < 2) return '';
+    const p = presence(S.flights, S.members, date);
+    if (!p.split) return '';
+    const nm = (a) => a.map((m) => m.name || memName(m.uid)).join(', ');
+    return `Group on this day (the group is split by flights): present: ${nm(p.present) || 'nobody'}${p.leaving.length ? `; LEAVING today by plane: ${nm(p.leaving)}` : ''}. Plan for the people who are present; fewer people may mean a smaller car/table.`;
+  })();
   const known = [...S.stops, ...S.places].map((x) => x.name).filter(Boolean);
   const n = dayNumber(S.trip.startDate, date);
   const prompt = `You are an expert local trip planner. Build the best itinerary for ONE day of a group/family trip.
@@ -950,6 +980,7 @@ Trip: "${S.trip.name}"${(S.trip.countries || []).length ? ', countries: ' + S.tr
 Write every text value in ${{ he: 'Hebrew', ru: 'Russian', en: 'English' }[S.lang] || 'English'}.
 Hotel where the day starts: ${hm ? line(hm) : 'unknown'}. Hotel where the night is spent: ${he ? line(he) : 'unknown'}.
 ${hotelNote}
+${groupNote}
 Flights that day: ${fl.join('; ') || 'none'}.
 Existing stops for this day (MUST all appear in the plan; keep a stop's time if it has one):
 ${dayStops.map((x) => `- ref stop:${x.id} | ${line(x, ` | time ${hhmm(x.time) || 'not set'}`)}`).join('\n') || '- none'}
