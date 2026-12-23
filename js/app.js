@@ -12,7 +12,7 @@ const FV = firebase.firestore.FieldValue;
 const TS = firebase.firestore.Timestamp;
 
 const S = {
-  openStops: new Set(), closedDays: new Set(),
+  openStops: new Set(), closedItems: new Set(), closedDays: new Set(),
   user: null, lang: localStorage.getItem('lang') || 'he', view: 'loading', prev: 'home',
   trips: [], tripId: null, trip: null, members: [], stops: [], places: [], contacts: [], flights: [], docs: [], docsUnsub: null, docsRole: null,
   tab: 'route', sort: localStorage.getItem('tripSort') || 'date', speaking: null, mapDay: 'all', mapTok: 0, unsubs: [], homeUnsub: null, map: null,
@@ -836,7 +836,7 @@ function itemCard(kind, it, idx) {
       ${g && kind === 'stops' ? btn('up', '↑', 'sec') + btn('down', '↓', 'sec') : ''}
     </div>`;
   if (kind === 'stops') return `<details class="card sc" data-key="${it.id}" ${S.openStops.has(it.id) ? 'open' : ''}><summary>${head}</summary>${photo}${rest}</details>`;
-  return `<div class="card">${photo}${head}${rest}</div>`;
+  return `<details class="card sc" data-key="${it.id}" data-closable="1" ${S.closedItems.has(it.id) ? '' : 'open'}><summary>${head}</summary>${photo}${rest}</details>`;
 }
 function flightCard(f) {
   const g = isGuide();
@@ -848,7 +848,8 @@ function flightCard(f) {
 function tabContent() {
   const g = isGuide();
   const addBtn = (kind, label) => `<button class="btn sm" data-act="add" data-kind="${kind}">+ ${label || tr(kind === 'stops' ? 'add_stop' : 'add')}</button>`;
-  const add = (kind, label) => (g ? `<div class="row addtop">${addBtn(kind, label)}</div>` : `<p class="muted">${tr('readonly')}</p>`);
+  const collapseBtn = (items) => (items.length > 1 ? `<button class="btn sm sec" data-act="toggleList">${items.some((x) => !S.closedItems.has(x.id)) ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : '');
+  const add = (kind, label, items = []) => (g ? `<div class="row addtop">${addBtn(kind, label)}${collapseBtn(items)}</div>` : `<div class="row addtop">${collapseBtn(items)}<span class="muted">${tr('readonly')}</span></div>`);
   if (S.tab === 'expenses') return X.expensesView();
   if (S.tab === 'route') {
     let n = -1;
@@ -880,10 +881,10 @@ function tabContent() {
   }
   if (TYPE_OF_TAB[S.tab]) {
     const items = S.places.filter((p) => p.type === TYPE_OF_TAB[S.tab]);
-    return add('places') + (items.length ? items.map((p) => itemCard('places', p)).join('') : `<p class="muted">${tr('empty')}</p>`);
+    return add('places', undefined, items) + (items.length ? items.map((p) => itemCard('places', p)).join('') : `<p class="muted">${tr('empty')}</p>`);
   }
   if (S.tab === 'contacts') {
-    return add('contacts') + (S.contacts.length ? S.contacts.map((c) => itemCard('contacts', c)).join('') : `<p class="muted">${tr('empty')}</p>`);
+    return add('contacts', undefined, S.contacts) + (S.contacts.length ? S.contacts.map((c) => itemCard('contacts', c)).join('') : `<p class="muted">${tr('empty')}</p>`);
   }
   if (S.tab === 'docs') {
     return `<div class="row addtop"><button class="btn sm" data-act="docs" data-kind="trip" data-id="trip">📎 ${tr('upload')}</button></div><p class="muted">${tr('docs_private')}</p>` + (S.docs.length ? S.docs.map((d) => docRow(d, true)).join('') : `<p class="muted">${tr('empty')}</p>`);
@@ -1315,6 +1316,7 @@ document.addEventListener('click', (e) => {
       } catch { /* reload anyway */ }
       location.reload();
     },
+    toggleList: () => { const ids = (TYPE_OF_TAB[S.tab] ? S.places.filter((p) => p.type === TYPE_OF_TAB[S.tab]) : S.contacts).map((x) => x.id); if (ids.some((i) => !S.closedItems.has(i))) ids.forEach((i) => S.closedItems.add(i)); else ids.forEach((i) => S.closedItems.delete(i)); render(); },
     toggleAll: () => { if (S.openStops.size) S.openStops.clear(); else S.stops.forEach((x) => S.openStops.add(x.id)); render(); },
     visit: () => toggleVisited(kind, id), buildDay, up: () => moveStop(id, -1), down: () => moveStop(id, 1),
     photo: () => refreshPhoto(kind, id), docs: () => openDocs(el.dataset.att || (kind === 'trip' ? 'trip' : attKey(kind, id))), viewDoc: () => viewDoc(id), docOpen: () => docAction('open', id), docDownload: () => docAction('download', id), docShare: () => docAction('share', id), delDoc: () => removeDoc(id),
@@ -1333,7 +1335,8 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('toggle', (e) => {
   const d = e.target;
-  if (d.classList?.contains('sc')) { if (d.open) S.openStops.add(d.dataset.key); else S.openStops.delete(d.dataset.key); }
+  if (d.classList?.contains('sc') && d.dataset.closable) { if (d.open) S.closedItems.delete(d.dataset.key); else S.closedItems.add(d.dataset.key); }
+  else if (d.classList?.contains('sc')) { if (d.open) S.openStops.add(d.dataset.key); else S.openStops.delete(d.dataset.key); }
   else if (d.classList?.contains('dg')) { if (d.open) S.closedDays.delete(d.dataset.day); else S.closedDays.add(d.dataset.day); }
 }, true);
 document.addEventListener('input', (e) => { if (e.target.dataset?.set === 'gkey') saveGKey(e.target.value); });
