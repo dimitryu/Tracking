@@ -937,9 +937,11 @@ function tabContent() {
       else if (!p.leaving.length && p.present.length && p.present.length < p.all) parts.push(`👥 ${tr('staying')}: ${namesOf(p.present)}`);
       return parts.length ? `<div class="who">${parts.join(' · ')}</div>` : '';
     };
-    const body = groups.length ? groups.map((grp) =>
+    const idxOf = new Map(); let k = 0; groups.forEach((x) => x.items.forEach((it) => idxOf.set(it.id, ++k)));
+    const shown = S.mapDay === 'all' ? groups : groups.filter((x) => x.date === S.mapDay);
+    const body = shown.length ? shown.map((grp) =>
       `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span> ${X.wxHtml(grp.date)}</h4></summary>${dayWho(grp.date)}`
-        + airFl.filter((f) => f.direction === 'outbound' && airDay(f) === grp.date).map(airRow).join('') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + airFl.filter((f) => f.direction === 'return' && airDay(f) === grp.date).map(airRow).join('') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
+        + airFl.filter((f) => f.direction === 'outbound' && airDay(f) === grp.date).map(airRow).join('') + grp.items.map((s) => itemCard('stops', s, idxOf.get(s.id) - 1)).join('') + airFl.filter((f) => f.direction === 'return' && airDay(f) === grp.date).map(airRow).join('') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
     return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div><div class="row addtop">${g ? addBtn('stops') : ''}<button class="btn sm sec" data-act="snap">📷 ${tr('snap')}</button>${S.stops.length ? `<button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : ''}</div>${body}</div>`;
   }
@@ -1369,7 +1371,7 @@ document.addEventListener('click', (e) => {
     back: () => { S.view = S.prev === 'trip' && S.tripId ? 'trip' : 'home'; render(); },
     tab: () => { const d = $('#dlg'); if (d.open) { d.onclose = null; try { d.close(); } catch { d.removeAttribute('open'); } } S.tab = v; render(); },
     moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}<button type="button" class="btn sec" data-act="openConverter"><i>💱</i> ${tr('converter')}</button><button type="button" class="btn sec" data-act="openOffline"><i>📥</i> ${tr('offline_title')}</button></div>`),
-    pickDay: () => { S.mapDay = v; $('#daymenu')?.setAttribute('hidden', ''); const b = $('#daybtn'); if (b) b.firstChild.textContent = v === 'all' ? tr('whole_trip') : dayLabel(v); initMap(); },
+    pickDay: () => { S.mapDay = v; render(); },
     dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
     snap: snapPlace, snapListen: () => { if (snapRes && !speak(snapRes.name + '. ' + snapRes.notes, ttsLang(S.lang))) toast(tr('no_voice')); }, snapAdd: () => snapAdd(el),
     gsearch: gSearch, gadd: () => gAdd(Number(el.dataset.i), el), gopen: googleSearch,
