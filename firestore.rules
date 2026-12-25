@@ -44,15 +44,15 @@ service cloud.firestore {
         allow delete: if isGuide(tripId) || (signedIn() && request.auth.uid == uid);
       }
 
-      // Documents (tickets, vouchers): visible only to the uploader and guides.
+      // Documents (tickets, vouchers): visible to the uploader and guides, and to every member when the guide turns on docsOpen. Delete: uploader or guide only.
       match /docs/{id} {
-        allow read: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
+        allow read: if isGuide(tripId) || (isMember(tripId) && (resource.data.ownerUid == request.auth.uid || get(/databases/$(database)/documents/trips/$(tripId)).data.get('docsOpen', false) == true));
         allow create: if isMember(tripId) && request.resource.data.ownerUid == request.auth.uid;
         allow update: if false;
         allow delete: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
       }
       match /docfiles/{id} {
-        allow read: if isGuide(tripId) || (isMember(tripId) && resource.data.ownerUid == request.auth.uid);
+        allow read: if isGuide(tripId) || (isMember(tripId) && (resource.data.ownerUid == request.auth.uid || get(/databases/$(database)/documents/trips/$(tripId)).data.get('docsOpen', false) == true));
         allow create: if isMember(tripId) && request.resource.data.ownerUid == request.auth.uid
           && request.resource.data.data is string && request.resource.data.data.size() < 1000000;
         allow update: if false;

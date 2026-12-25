@@ -16,7 +16,7 @@ export async function askAI(prompt, lang, key, provider = 'claude', opts = {}) {
     res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-      body: JSON.stringify({ model: p.model, max_tokens: opts.maxTokens || 600, ...(opts.json ? { response_format: { type: 'json_object' } } : {}), messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model: p.model, max_tokens: opts.maxTokens || 600, ...(opts.json ? { response_format: { type: 'json_object' } } : {}), messages: [{ role: 'system', content: system }, { role: 'user', content: opts.image ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: `data:${opts.image.mime};base64,${opts.image.b64}` } }] : prompt }] }),
     });
     data = await res.json();
     if (!res.ok) throw new Error(data?.error?.message || 'AI error ' + res.status);
@@ -26,7 +26,7 @@ export async function askAI(prompt, lang, key, provider = 'claude', opts = {}) {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${p.model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: opts.maxTokens || 600, ...(opts.json ? { responseMimeType: 'application/json' } : {}) } }),
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [...(opts.image ? [{ inline_data: { mime_type: opts.image.mime, data: opts.image.b64 } }] : []), { text: prompt }] }], generationConfig: { maxOutputTokens: opts.maxTokens || 600, ...(opts.json ? { responseMimeType: 'application/json' } : {}) } }),
     });
     data = await res.json();
     if (!res.ok) throw new Error(data?.error?.message || 'AI error ' + res.status);
@@ -38,7 +38,7 @@ export async function askAI(prompt, lang, key, provider = 'claude', opts = {}) {
       'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01',
       'anthropic-dangerous-direct-browser-access': 'true',
     },
-    body: JSON.stringify({ model: p.model, max_tokens: opts.maxTokens || 600, system, ...(tools ? { tools } : {}), messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: p.model, max_tokens: opts.maxTokens || 600, system, ...(tools ? { tools } : {}), messages: [{ role: 'user', content: opts.image ? [{ type: 'image', source: { type: 'base64', media_type: opts.image.mime, data: opts.image.b64 } }, { type: 'text', text: prompt }] : prompt }] }),
   });
   // Live web search is optional: if the account does not allow the tool, fall back to the model's own knowledge.
   res = await call(opts.web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: 4 }] : null);

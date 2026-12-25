@@ -180,7 +180,7 @@ function openTrip(id) {
   const tripRef = db.collection('trips').doc(id);
   const listen = (q, key) => q.onSnapshot((s) => { S[key] = s.docs.map((d) => ({ id: d.id, ...d.data() })); render(); }, () => {});
   S.unsubs = [
-    tripRef.onSnapshot((s) => { if (!s.exists) { goHome(); return; } S.trip = { id, ...s.data() }; render(); }, () => goHome()),
+    tripRef.onSnapshot((s) => { if (!s.exists) { goHome(); return; } S.trip = { id, ...s.data() }; startDocs(); render(); }, () => goHome()),
     tripRef.collection('members').onSnapshot((sn) => { S.members = sn.docs.map((d) => ({ id: d.id, ...d.data() })); startDocs(); render(); }, () => {}),
     listen(tripRef.collection('stops').orderBy('order'), 'stops'),
     listen(tripRef.collection('places'), 'places'),
@@ -198,11 +198,12 @@ function leaveTrip() {
 // Guides read every document; everyone else may only query their own (enforced by the rules too).
 function startDocs() {
   const role = myRole();
-  if (!role || S.docsRole === role) return;
+  const mode = role + (S.trip?.docsOpen ? '+' : '');
+  if (!role || S.docsRole === mode) return;
   if (S.docsUnsub) S.docsUnsub();
-  S.docsRole = role;
+  S.docsRole = mode;
   let q = db.collection('trips').doc(S.tripId).collection('docs');
-  if (role !== 'guide') q = q.where('ownerUid', '==', uid());
+  if (role !== 'guide' && !S.trip?.docsOpen) q = q.where('ownerUid', '==', uid());
   S.docsUnsub = q.onSnapshot((sn) => { S.docs = sn.docs.map((d) => ({ id: d.id, ...d.data() })); render(); }, () => {});
 }
 function goHome() { leaveTrip(); S.view = 'home'; render(); }
@@ -226,11 +227,12 @@ async function editTrip() {
     { k: 'countries', label: tr('countries') + ' - ' + tr('add_country'), required: true },
     { k: 'startDate', label: tr('start_date'), type: 'date' },
     { k: 'endDate', label: tr('end_date'), type: 'date' },
-  ], { countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate }, undefined, tr('delete_trip'));
+    { k: 'docsOpen', label: tr('docs'), type: 'checks', options: [['1', tr('docs_open_all')]] },
+  ], { countries: (S.trip.countries || []).join(', '), startDate: S.trip.startDate, endDate: S.trip.endDate, docsOpen: S.trip.docsOpen ? ['1'] : [] }, undefined, tr('delete_trip'));
   if (!v) return;
   if (v.__delete) { deleteTrip(); return; }
   if (v.startDate && v.endDate && v.endDate < v.startDate) { toast(tr('end_date') + ' < ' + tr('start_date')); return; }
-  try { await db.collection('trips').doc(S.tripId).update({ name: parseCountries(v.countries).join(' · '), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '' }); } catch { toast(tr('error')); }
+  try { await db.collection('trips').doc(S.tripId).update({ name: parseCountries(v.countries).join(' · '), countries: parseCountries(v.countries), startDate: v.startDate || '', endDate: v.endDate || '', docsOpen: (v.docsOpen || []).includes('1') }); } catch { toast(tr('error')); }
 }
 
 /* ---------- trip cover photo (guide) ---------- */
@@ -334,7 +336,7 @@ const fieldsFor = (kind, type) => {
   if (kind === 'places') return [f('name', 'stop_name', { required: true }),
     ...(type !== 'hotel' ? [f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' })] : []),
     ...(type === 'hotel' ? [f('checkIn', 'check_in', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('checkOut', 'check_out', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate })] : []),
-    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('hours', 'hours', { type: 'textarea' }), f('notes', 'notes', { type: 'textarea' })];
+    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 // Tries the exact address, then the place name, then just the city: a rough position beats no position.
@@ -448,6 +450,39 @@ function syncEndSoon() {
   }, 900);
 }
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
+// ---- camera: what am I looking at? (every member may ask; only a guide may save the place)
+let snapRes = null;
+function snapPlace() {
+  if (!aiKey()) { toast(tr('ai_need_key')); return; }
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment');
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    showHtml(`<h3>📷 ${tr('snap')}</h3><p class="muted">${tr('snap_wait')}</p>`);
+    try {
+      const bmp = await createImageBitmap(f), k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      const b64 = cv.toDataURL('image/jpeg', 0.8).split(',')[1];
+      const lang = { he: 'Hebrew', ru: 'Russian', en: 'English' }[S.lang] || 'English';
+      const prompt = `The user is travelling (${(S.trip?.countries || []).join(', ')}) and photographed what they see. Identify the place, landmark, building, shop or dish. Reply ONLY with JSON: {"name":"","kind":"restaurant|attraction|hotel","city":"","country":"","about":"3-6 sentences like a friendly tour guide: what it is, history, why it is worth it, practical tip"}. Write all text values in ${lang}. If unsure, say so in "about".`;
+      const out = await askAI(prompt, S.lang, aiKey(), aiProvider(), { image: { mime: 'image/jpeg', b64 }, maxTokens: 700 });
+      const j = extractJson(out);
+      if (!j || !j.name) throw new Error('no');
+      snapRes = { type: ['restaurant', 'attraction', 'hotel'].includes(j.kind) ? j.kind : 'attraction', name: j.name, city: j.city || '', country: j.country || '', notes: j.about || '' };
+      showHtml(`<h3>📷 ${esc(snapRes.name)}</h3><p class="muted">${esc([snapRes.city, snapRes.country].filter(Boolean).join(', '))}</p><p style="white-space:pre-wrap">${esc(snapRes.notes)}</p>
+        <div class="row"><button type="button" class="btn sm" data-act="snapListen">🔊 ${tr('snap_listen')}</button>${isGuide() ? `<button type="button" class="btn sm sec" data-act="snapAdd">＋ ${tr('snap_add')}</button>` : ''}</div>`);
+    } catch { showHtml(`<h3>📷 ${tr('snap')}</h3><p class="muted">${tr('snap_fail')}</p>`); }
+  };
+  inp.click();
+}
+async function snapAdd(btn) {
+  if (!snapRes || !isGuide()) return;
+  if (btn) btn.disabled = true;
+  if (await saveItem('places', null, { ...snapRes })) { toast('✓ ' + tr('g_added') + ': ' + snapRes.name); if (btn) btn.textContent = '✓ ' + tr('g_added'); }
+  else if (btn) btn.disabled = false;
+}
+
 // ---- Google place search -> new card in the matching category
 let gRes = [];
 const G_ICON = { restaurant: '🍽', attraction: '🎯', hotel: '🏨' };
@@ -473,6 +508,8 @@ async function gAdd(i, btn) {
   if (pick) c.type = pick;
   if (btn) btn.disabled = true;
   c.photo = await placePhoto(gKey(), p);
+  c.notes = [c.hours ? tr('hours') + ':\n' + c.hours : '', p.rating ? `★ ${p.rating}${p.userRatingCount ? ' (' + p.userRatingCount + ')' : ''}` : ''].filter(Boolean).join('\n\n');
+  delete c.hours;
   const tab = { restaurant: 'restaurants', attraction: 'attractions', hotel: 'hotels' }[c.type];
   if (S.tab !== tab && S.tab !== 'route') S.tab = tab;
   if (await saveItem('places', null, c)) { toast('✓ ' + tr('g_added') + ': ' + c.name); if (btn) { btn.textContent = '✓ ' + tr('g_added'); } }
@@ -904,7 +941,7 @@ function tabContent() {
       `<details class="dg" data-day="${grp.date || ''}" ${S.closedDays.has(grp.date || '') ? '' : 'open'}><summary><h4>${grp.date ? esc(dayLabel(grp.date)) : tr('unscheduled')} <span class="muted">· ${grp.items.length}</span> ${X.wxHtml(grp.date)}</h4></summary>${dayWho(grp.date)}`
         + airFl.filter((f) => f.direction === 'outbound' && airDay(f) === grp.date).map(airRow).join('') + grp.items.map((s) => itemCard('stops', s, ++n)).join('') + airFl.filter((f) => f.direction === 'return' && airDay(f) === grp.date).map(airRow).join('') + '</details>').join('') : `<p class="muted">${tr('empty')}</p>`;
     const planBtn = g ? `<button class="ibtn brand" data-act="buildDay" title="${tr('build_day')}" aria-label="${tr('build_day')}">🧭</button>` : '';
-    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div>${S.stops.length || g ? `<div class="row addtop">${g ? addBtn('stops') : ''}${S.stops.length ? `<button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : ''}</div>` : ''}${body}</div>`;
+    return `${mapBlock(planBtn) || (g ? `<div class="row" style="margin:6px 0"><button class="btn sm" data-act="buildDay">🧭 ${tr('build_day')}</button></div>` : '')}<div class="sheet"><div class="grab"></div><div class="row addtop">${g ? addBtn('stops') : ''}<button class="btn sm sec" data-act="snap">📷 ${tr('snap')}</button>${S.stops.length ? `<button class="btn sm sec" data-act="toggleAll">${S.openStops.size ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : ''}</div>${body}</div>`;
   }
   if (S.tab === 'flights') {
     const fl = [...S.flights].sort((a, b) => (a.departAt || '').localeCompare(b.departAt || ''));
@@ -1241,7 +1278,7 @@ async function initMap() {
   if (legend) legend.innerHTML = gHint;
   if (gm) {
     const links = gmapsLinks(ll);
-    gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">Google Maps${links.length > 1 ? ` ${i + 1}/${links.length}` : ''} ↗</a>`).join(' ');
+    gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">GMAP${links.length > 1 ? ` ${i + 1}/${links.length}` : ''} ↗</a>`).join(' ');
     gm.hidden = !links.length;
   }
 }
@@ -1334,6 +1371,7 @@ document.addEventListener('click', (e) => {
     moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}<button type="button" class="btn sec" data-act="openConverter"><i>💱</i> ${tr('converter')}</button><button type="button" class="btn sec" data-act="openOffline"><i>📥</i> ${tr('offline_title')}</button></div>`),
     pickDay: () => { S.mapDay = v; $('#daymenu')?.setAttribute('hidden', ''); const b = $('#daybtn'); if (b) b.firstChild.textContent = v === 'all' ? tr('whole_trip') : dayLabel(v); initMap(); },
     dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
+    snap: snapPlace, snapListen: () => { if (snapRes && !speak(snapRes.name + '. ' + snapRes.notes, ttsLang(S.lang))) toast(tr('no_voice')); }, snapAdd: () => snapAdd(el),
     gsearch: gSearch, gadd: () => gAdd(Number(el.dataset.i), el), gopen: googleSearch,
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     forceUpdate: async () => {
