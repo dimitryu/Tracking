@@ -599,7 +599,17 @@ function gmapsLinks(ll) {
     const wp = part.slice(1, -1).map(f).join('|');
     out.push(`https://www.google.com/maps/dir/?api=1&origin=${f(part[0])}&destination=${f(part[part.length - 1])}${wp ? '&waypoints=' + encodeURIComponent(wp) : ''}&travelmode=driving`);
   }
+  if (!out.length && ll.length === 1) out.push(`https://www.google.com/maps/search/?api=1&query=${ll[0][0]},${ll[0][1]}`);
   return out;
+}
+// Same button when the day's points have no coordinates yet: build the link from names / addresses.
+function gmapsTextLinks(list) {
+  const q = (x) => [x.name, x.address, x.city, x.country].filter(Boolean).join(', ');
+  const t = sortStops(list).map(q).filter(Boolean).slice(0, 11);
+  if (!t.length) return [];
+  if (t.length === 1) return [`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t[0])}`];
+  const wp = t.slice(1, -1).join('|');
+  return [`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(t[0])}&destination=${encodeURIComponent(t[t.length - 1])}${wp ? '&waypoints=' + encodeURIComponent(wp) : ''}&travelmode=driving`];
 }
 const aiProvider = () => localStorage.getItem('ai.provider') || 'claude';
 async function runAI(prompt, title, speakable = true) {
@@ -1232,7 +1242,9 @@ async function initMap() {
   }
   const missing = wps.filter((w) => !w.pos && w.type === 'airport').map((w) => '✈ ' + w.query)
     .concat(S.stops.filter((x) => (S.mapDay === 'all' || x.date === S.mapDay) && !stops.some((y) => y.id === x.id && coords(y))).map((x) => x.name));
-  if (!pts.length) { el.style.display = 'none'; if (sum) sum.textContent = tr('map_empty'); return; }
+  const dayStops = S.stops.filter((x) => S.mapDay === 'all' || x.date === S.mapDay);
+  const paintGm = (links) => { if (gm) { gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">GMAP${links.length > 1 ? ` ${i + 1}/${links.length}` : ''} ↗</a>`).join(' '); gm.hidden = !links.length; } };
+  if (!pts.length) { el.style.display = 'none'; if (sum) sum.textContent = tr('map_empty'); paintGm(gmapsTextLinks(dayStops)); return; }
   el.style.display = '';
   const dates = mapDays(S.stops, S.flights);
   const colorOf = (w) => (S.mapDay !== 'all' ? DAY_COLORS[0] : w.date ? DAY_COLORS[Math.max(0, dates.indexOf(w.date)) % DAY_COLORS.length] : '#6b7280');
@@ -1290,7 +1302,7 @@ async function initMap() {
   const gHint = !gKey() ? `<div class="muted" style="width:100%">${tr('gmaps_none')}</div>` : '';
   if (legend) legend.innerHTML = gHint;
   if (gm) {
-    const links = fallback ? [] : gmapsLinks(ll);
+    const links = fallback ? gmapsTextLinks(dayStops) : gmapsLinks(ll);
     gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">GMAP${links.length > 1 ? ` ${i + 1}/${links.length}` : ''} ↗</a>`).join(' ');
     gm.hidden = !links.length;
   }
