@@ -252,3 +252,10 @@ test('split group: each traveler leaves on their own flight; trip ends with the 
   assert.deepEqual(presence(flights, m, '2027-01-06').present.map((x) => x.uid), ['u2']);
   assert.equal(presence([{ direction: 'return', departAt: '2027-01-04T09:00' }], m, '2027-01-04').split, false);
 });
+
+test('routeWaypoints: any flight day ends/starts at its airport (mid-trip flight between countries)', () => {
+  const stops = [{ id: 'a', date: '2027-01-02', time: '09:00', lat: 1, lon: 1 }, { id: 'b', date: '2027-01-03', time: '10:00', lat: 2, lon: 2 }];
+  const fl = [{ direction: 'other', from: 'FCO', to: 'CDG', departAt: '2027-01-02T20:00', arriveAt: '2027-01-02T22:30' }];
+  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-02').map((w) => (w.type === 'airport' ? 'air:' + w.query : w.stop.id)), ['a', 'air:FCO', 'air:CDG']);
+  assert.deepEqual(routeWaypoints(stops, fl, '2027-01-03').map((w) => (w.type === 'airport' ? 'air:' + w.query : w.stop.id)), ['b']);
+});

@@ -174,18 +174,18 @@ export function hotelFor(hotels, date, part) {
 // Ordered waypoints for a day ('all' = whole trip): arrival airport -> hotel -> stops -> hotel (per day, by stay dates) -> departure airport.
 // `hotels` are hotel places that have coordinates.
 export function routeWaypoints(stops, flights, day = 'all', hotels = []) {
-  const a = arrivalFlight(flights), r = returnFlight(flights);
-  const aDay = a?.arriveAt ? a.arriveAt.slice(0, 10) : null;
-  const rDay = r?.departAt ? r.departAt.slice(0, 10) : null;
-  const arr = !!a && (day === 'all' || day === aDay);
-  const ret = !!r && (day === 'all' || day === rDay);
+  const fl = flights || [];
+  const dayOf = (iso) => (iso ? iso.slice(0, 10) : null);
+  // every flight counts: an arrival opens its day at the airport, a departure closes its day there (a drive to / from the airport)
+  const arrivals = fl.filter((f) => f.direction !== 'return' && f.to && f.arriveAt).map((f) => ({ f, d: dayOf(f.arriveAt), q: f.to }));
+  const departures = fl.filter((f) => f.direction !== 'outbound' && f.from && f.departAt).map((f) => ({ f, d: dayOf(f.departAt), q: f.from }));
+  const uniq = (list, d) => list.filter((x) => x.d === d).filter((x, i, arr) => arr.findIndex((y) => y.q === x.q) === i);
   const hs = (Array.isArray(hotels) ? hotels : hotels ? [hotels] : []).filter((h) => coords(h));
   const numbered = sortStops(stops).map((s, i) => ({ type: 'stop', stop: s, n: i + 1, date: s.date || null })).filter((w) => coords(w.stop));
   let days;
   if (day === 'all') {
     const set = new Set(numbered.map((w) => w.date).filter(Boolean));
-    if (arr && aDay) set.add(aDay);
-    if (ret && rDay) set.add(rDay);
+    arrivals.concat(departures).forEach((x) => x.d && set.add(x.d));
     days = [...set].sort();
     if (numbered.some((w) => !w.date)) days.push(null);
   } else days = [day];
@@ -193,15 +193,18 @@ export function routeWaypoints(stops, flights, day = 'all', hotels = []) {
   // A stop that IS this hotel (added to the route from the hotel card) already marks it: don't add a duplicate pin next to it.
   const isIt = (w, h) => !!w && ((w.type === 'hotel' && w.place.id === h.id) || (w.type === 'stop' && w.stop.placeId === h.id));
   const pushHotel = (h, next) => { if (h && !isIt(out[out.length - 1], h) && !isIt(next, h)) out.push({ type: 'hotel', place: h, date: null }); };
-  if (arr) out.push({ type: 'airport', flight: a, query: a.to, date: aDay });
   for (const d of days) {
     const ds = numbered.filter((w) => w.date === d);
-    const isArr = arr && d === aDay, isRet = ret && d === rDay;
-    if (ds.length || isArr || isRet) pushHotel(hotelFor(hs, d, isArr && !isRet ? 'evening' : 'morning'), ds[0]);
+    const arr = d ? uniq(arrivals, d) : [], dep = d ? uniq(departures, d) : [];
+    const isArr = arr.length > 0, isDep = dep.length > 0;
+    const sameDay = (x) => x.f.direction === 'other' && dayOf(x.f.departAt) === d; // lands later the same day: it comes after the departure
+    arr.filter((x) => !sameDay(x)).forEach((x) => out.push({ type: 'airport', flight: x.f, query: x.q, date: d }));
+    if (ds.length || isArr || isDep) pushHotel(hotelFor(hs, d, isArr && !isDep ? 'evening' : 'morning'), ds[0]);
     out.push(...ds);
-    if (ds.length && !isRet) pushHotel(hotelFor(hs, d, 'evening'));
+    if (ds.length && !isDep) pushHotel(hotelFor(hs, d, 'evening'));
+    dep.forEach((x) => out.push({ type: 'airport', flight: x.f, query: x.q, date: d, ending: true }));
+    arr.filter(sameDay).forEach((x) => out.push({ type: 'airport', flight: x.f, query: x.q, date: d, ending: true }));
   }
-  if (ret) out.push({ type: 'airport', flight: r, query: r.from, date: rDay, ending: true });
   return out;
 }
 
