@@ -1212,14 +1212,24 @@ async function initMap() {
     if (tok !== S.mapTok) return;
     if (c) hotelsPos.push({ ...h, lat: c[0], lon: c[1] });
   }
+  const place = async (list) => {
+    for (const w of list) {
+      if (w.type === 'airport') w.pos = await airportPos(w.query);
+      else if (w.type === 'hotel') w.pos = coords(w.place);
+      else w.pos = coords(w.stop);
+      if (tok !== S.mapTok) return false;
+    }
+    return true;
+  };
   const wps = routeWaypoints(stops, S.flights, S.mapDay, hotelsPos);
-  for (const w of wps) {
-    if (w.type === 'airport') w.pos = await airportPos(w.query);
-    else if (w.type === 'hotel') w.pos = coords(w.place);
-    else w.pos = coords(w.stop);
-    if (tok !== S.mapTok) return;
+  if (!(await place(wps))) return;
+  let pts = wps.filter((w) => w.pos), fallback = false;
+  // A day with nothing located yet still shows the map (whole trip) instead of hiding it.
+  if (!pts.length && S.mapDay !== 'all') {
+    const allW = routeWaypoints(stops, S.flights, 'all', hotelsPos);
+    if (!(await place(allW))) return;
+    pts = allW.filter((w) => w.pos); fallback = pts.length > 0;
   }
-  const pts = wps.filter((w) => w.pos);
   const missing = wps.filter((w) => !w.pos && w.type === 'airport').map((w) => '✈ ' + w.query)
     .concat(S.stops.filter((x) => (S.mapDay === 'all' || x.date === S.mapDay) && !stops.some((y) => y.id === x.id && coords(y))).map((x) => x.name));
   if (!pts.length) { el.style.display = 'none'; if (sum) sum.textContent = tr('map_empty'); return; }
@@ -1275,11 +1285,12 @@ async function initMap() {
     const km = legs.reduce((a, l) => a + l.dist, 0) / 1000, dur = legs.reduce((a, l) => a + l.dur, 0);
     if (sum) sum.textContent = `🚗 ${km.toFixed(km < 10 ? 1 : 0)} ${tr('km')} · ${fmtDur(dur)} · ${pts.length} ${tr('points')}`;
   } else if (sum) sum.textContent = pts.length < 2 ? tr('map_need_two') : `${pts.length} ${tr('points')}`;
+  if (sum && fallback) sum.textContent = '⚠ ' + tr('day_no_points');
   if (sum && missing.length) sum.textContent += ` · ⚠ ${tr('airport_unknown')}: ${missing.join(', ')}`;
   const gHint = !gKey() ? `<div class="muted" style="width:100%">${tr('gmaps_none')}</div>` : '';
   if (legend) legend.innerHTML = gHint;
   if (gm) {
-    const links = gmapsLinks(ll);
+    const links = fallback ? [] : gmapsLinks(ll);
     gm.innerHTML = links.map((u, i) => `<a class="btn sm sec" target="_blank" rel="noopener" href="${u}">GMAP${links.length > 1 ? ` ${i + 1}/${links.length}` : ''} ↗</a>`).join(' ');
     gm.hidden = !links.length;
   }
