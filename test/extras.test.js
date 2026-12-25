@@ -25,3 +25,13 @@ test('converter and currency by country', () => {
   assert.equal(currencyOfCountry('Italy'), 'EUR');
   assert.equal(currencyOfCountry('Narnia'), '');
 });
+
+import { kindFromTypes, toCard, mapsShowUrl } from '../js/gplaces.js';
+test('google place -> card: category, phone, hours, coords', () => {
+  assert.equal(kindFromTypes(['restaurant', 'food'], 'italian_restaurant'), 'restaurant');
+  assert.equal(kindFromTypes(['lodging', 'point_of_interest']), 'hotel');
+  assert.equal(kindFromTypes(['tourist_attraction'], 'museum'), 'attraction');
+  const c = toCard({ id: 'P1', displayName: { text: 'Roscioli' }, formattedAddress: 'Via dei Giubbonari 21, Roma', location: { latitude: 41.8, longitude: 12.47 }, types: ['restaurant'], internationalPhoneNumber: '+39 06 687 5287', websiteUri: 'https://x.it', regularOpeningHours: { weekdayDescriptions: ['Mon: 12-23', 'Tue: 12-23'] }, addressComponents: [{ types: ['locality'], longText: 'Roma' }, { types: ['country'], longText: 'Italy' }] });
+  assert.deepEqual([c.type, c.name, c.city, c.country, c.phone, c.hours, c.lat, c.gplace], ['restaurant', 'Roscioli', 'Roma', 'Italy', '+39 06 687 5287', 'Mon: 12-23\nTue: 12-23', 41.8, 'P1']);
+  assert.match(mapsShowUrl(c), /query_place_id=P1/);
+});

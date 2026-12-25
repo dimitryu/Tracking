@@ -2,6 +2,7 @@ import { t, dirFor, ttsLang, LANGS } from './i18n.js';
 import { findAirport, generateCode, isInviteUsable, canDemote, parseJoinCode, INVITE_TTL_MS, sortStops, groupByDay, dayNumber, safeUrl, extractJson, normalizePlan, arrivalFlight, returnFlight, hotelFor, attsFor, docsForMany, fmtDMY, fmtDMYHM, sortTrips, parsePhones, memberWindow, lastDeparture, presence, whoList, waHref, tgHref, coords, routeWaypoints, mapDays, DAY_COLORS, telHref, docsFor, formatSize, MAX_FILE_BYTES } from './lib.js';
 import { APP_VERSION } from './version.js';
 import { findPhoto, countryPhoto } from './photo.js';
+import { searchPlaces, placePhoto, toCard, mapsShowUrl } from './gplaces.js';
 import { geocode, geocodeAirport } from './geo.js';
 import { createExtras, CURRENCIES } from './extras.js';
 import { askAI, speak, stopSpeaking, PROVIDERS } from './ai.js';
@@ -333,7 +334,7 @@ const fieldsFor = (kind, type) => {
   if (kind === 'places') return [f('name', 'stop_name', { required: true }),
     ...(type !== 'hotel' ? [f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' })] : []),
     ...(type === 'hotel' ? [f('checkIn', 'check_in', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('checkOut', 'check_out', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate })] : []),
-    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('hours', 'hours', { type: 'textarea' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 // Tries the exact address, then the place name, then just the city: a rough position beats no position.
@@ -413,7 +414,7 @@ async function saveItem(kind, id, v) {
   if (!data.photo && !(old && old.photo)) autoPhoto(ref, { ...old, ...data });
   // The position follows the address in the background (also when the address was edited).
   const moved = !old || GEO_KEYS.some((k) => (old[k] || '') !== (data[k] || ''));
-  if ((kind === 'stops' || kind === 'places') && !manual && (moved || !coords(old))) {
+  if ((kind === 'stops' || kind === 'places') && !manual && (moved || !coords(old)) && !(kind === 'places' && coords(data))) {
     geocodeItem({ ...old, ...data }, S.lang).then(async (g) => {
       if (!g) { if (kind === 'stops') toast(tr('geocode_fail')); return; }
       const b2 = db.batch();
@@ -447,6 +448,36 @@ function syncEndSoon() {
   }, 900);
 }
 const listFor = (kind) => (kind === 'stops' ? S.stops : kind === 'contacts' ? S.contacts : kind === 'flights' ? S.flights : S.places);
+// ---- Google place search -> new card in the matching category
+let gRes = [];
+const G_ICON = { restaurant: '🍽', attraction: '🎯', hotel: '🏨' };
+function googleSearch() {
+  if (!gKey()) { toast(tr('g_nokey')); return; }
+  showHtml(`<h3>🔎 ${tr('g_search')}</h3><div class="row"><input id="gq" placeholder="${esc(tr('g_ph'))}" style="flex:1"><button type="button" class="btn sm" data-act="gsearch">${tr('g_go')}</button></div>
+    <label style="margin-top:8px">${tr('g_cat')}</label><select id="gcat"><option value="">${tr('g_auto')}</option><option value="restaurant">🍽 ${tr('restaurants')}</option><option value="attraction">🎯 ${tr('attractions')}</option><option value="hotel">🏨 ${tr('hotels')}</option></select><div id="gres" style="margin-top:10px"></div>`);
+  const q = $('#gq'); q.focus();
+  q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); gSearch(); } });
+}
+async function gSearch() {
+  const q = $('#gq')?.value.trim(), box = $('#gres');
+  if (!q || !box) return;
+  box.innerHTML = `<p class="muted">${tr('loading')}</p>`;
+  try { gRes = await searchPlaces(gKey(), q, S.lang); }
+  catch (e) { box.innerHTML = `<p class="muted">${tr(e.status === 400 || e.status === 403 ? 'g_off' : 'g_fail')}</p>`; return; }
+  if (!gRes.length) { box.innerHTML = `<p class="muted">${tr('g_none')}</p>`; return; }
+  box.innerHTML = gRes.map((p, i) => { const c = toCard(p); return `<div class="card"><h3>${G_ICON[c.type]} ${esc(c.name)}${p.rating ? ` <span class="muted">★ ${p.rating}</span>` : ''}</h3><div class="muted">${esc(c.address)}</div><div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-act="gadd" data-i="${i}">＋ ${tr('g_add')}</button></div></div>`; }).join('');
+}
+async function gAdd(i, btn) {
+  const p = gRes[i]; if (!p) return;
+  const c = toCard(p), pick = $('#gcat')?.value;
+  if (pick) c.type = pick;
+  if (btn) btn.disabled = true;
+  c.photo = await placePhoto(gKey(), p);
+  const tab = { restaurant: 'restaurants', attraction: 'attractions', hotel: 'hotels' }[c.type];
+  if (S.tab !== tab && S.tab !== 'route') S.tab = tab;
+  if (await saveItem('places', null, c)) { toast('✓ ' + tr('g_added') + ': ' + c.name); if (btn) { btn.textContent = '✓ ' + tr('g_added'); } }
+  else if (btn) btn.disabled = false;
+}
 async function addItem(kind) {
   if (kind === 'flights') await loadAirports();
   const v = await openForm(tr('add'), fieldsFor(kind, TYPE_OF_TAB[S.tab]), { country: (S.trip?.countries || [])[0] || '' });
@@ -596,7 +627,7 @@ async function addToRoute(id) {
     { k: 'notes', label: tr('notes'), type: 'textarea' },
   ], { notes: p.notes });
   if (!v) return;
-  await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date: v.date, time: v.time, notes: v.notes, lat: coords(p) ? coords(p)[0] : '', lon: coords(p) ? coords(p)[1] : '', placeId: p.id });
+  await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date: v.date, time: v.time, notes: v.notes, lat: coords(p) ? coords(p)[0] : '', lon: coords(p) ? coords(p)[1] : '', placeId: p.id, gplace: p.gplace || '' });
 }
 async function askTripAI() {
   const v = await openForm(tr('ask_ai'), [{ k: 'q', label: tr('ai_prompt'), type: 'textarea', required: true }]);
@@ -823,9 +854,9 @@ function itemCard(kind, it, idx) {
   const ci = it.checkIn || pl?.checkIn, co = it.checkOut || pl?.checkOut;
   const head = `<h3>${kind === 'stops' ? `<span class="num">${idx + 1}</span>` : ''}${esc(it.name)}${(kind === 'stops' || kind === 'places') && (it.time || it.date) ? ` <span class="muted">· ${esc([it.date ? fmtDate(it.date) : '', it.time].filter(Boolean).join(' '))}</span>` : ''}${(kind === 'stops' || kind === 'places') && it.visited ? ` <span class="chip done">✓ ${tr('visited')}</span>` : ''}</h3>`;
   const rest = `
-    ${kv('check_in', esc(fmtDate(ci)))}${kv('check_out', esc(fmtDate(co)))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
+    ${kv('check_in', esc(fmtDate(ci)))}${kv('check_out', esc(fmtDate(co)))}${kv('address', esc(it.address))}${kv('city', esc(it.city))}${kv('country', esc(it.country))}${kv(parsePhones(it.phone).length > 1 ? 'phones' : 'phone', telTo(it.phone))}${kv('website', it.url ? linkTo(it.url) : '')}${kv('hours', it.hours ? `<span style="white-space:pre-wrap">${esc(it.hours)}</span>` : '')}${kv('notes', it.notes ? `<span style="white-space:pre-wrap">${esc(it.notes)}</span>` : '')}
     <div class="row" style="margin-top:10px">
-      ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
+      ${kind !== 'contacts' ? `<a class="btn sm sec" target="_blank" rel="noopener" href="${mapsShowUrl(it)}">🗺 ${tr('on_map')}</a><a class="btn sm sec" target="_blank" rel="noopener" href="${href}">${tr('navigate')}</a>` : ''}
       ${msgBtn(it.phone, kind, it.id)}
       ${rich ? btn('explain', '✨', 'sec', tr('details')) + btn('listen', '🔊', 'sec', tr('listen')) : ''}
       ${docBtn(kind, it.id, it.placeId)}
@@ -849,7 +880,7 @@ function tabContent() {
   const g = isGuide();
   const addBtn = (kind, label) => `<button class="btn sm" data-act="add" data-kind="${kind}">+ ${label || tr(kind === 'stops' ? 'add_stop' : 'add')}</button>`;
   const collapseBtn = (items) => (items.length > 1 ? `<button class="btn sm sec" data-act="toggleList">${items.some((x) => !S.closedItems.has(x.id)) ? '▴ ' + tr('collapse_all') : '▾ ' + tr('expand_all')}</button>` : '');
-  const add = (kind, label, items = []) => (g ? `<div class="row addtop">${addBtn(kind, label)}${collapseBtn(items)}</div>` : `<div class="row addtop">${collapseBtn(items)}<span class="muted">${tr('readonly')}</span></div>`);
+  const add = (kind, label, items = []) => (g ? `<div class="row addtop">${addBtn(kind, label)}${kind === 'places' ? `<button class="btn sm sec" data-act="gopen">🔎 ${tr('g_search')}</button>` : ''}${collapseBtn(items)}</div>` : `<div class="row addtop">${collapseBtn(items)}<span class="muted">${tr('readonly')}</span></div>`);
   if (S.tab === 'expenses') return X.expensesView();
   if (S.tab === 'route') {
     let n = -1;
@@ -1040,7 +1071,7 @@ async function applyPlan(date, plan) {
         if (st && (st.time !== i.time || st.date !== date)) await patchLinked('stops', st.id, { time: i.time, date, order: ++order });
       } else if (i.kind === 'place') {
         const p = S.places.find((x) => x.id === i.id);
-        if (p) await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date, time: i.time, notes: p.notes || '', lat: coords(p) ? coords(p)[0] : '', lon: coords(p) ? coords(p)[1] : '', placeId: p.id });
+        if (p) await saveItem('stops', null, { name: p.name, address: p.address || '', city: p.city || '', country: p.country || '', phone: p.phone || '', url: p.url || '', photo: p.photo || '', date, time: i.time, notes: p.notes || '', lat: coords(p) ? coords(p)[0] : '', lon: coords(p) ? coords(p)[1] : '', placeId: p.id, gplace: p.gplace || '' });
       } else {
         const country = (S.trip.countries || [])[0] || '';
         const pid = await saveItem('places', null, { name: i.name, address: i.address, city: i.city, country, type: i.type });
@@ -1303,6 +1334,7 @@ document.addEventListener('click', (e) => {
     moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}<button type="button" class="btn sec" data-act="openConverter"><i>💱</i> ${tr('converter')}</button><button type="button" class="btn sec" data-act="openOffline"><i>📥</i> ${tr('offline_title')}</button></div>`),
     pickDay: () => { S.mapDay = v; $('#daymenu')?.setAttribute('hidden', ''); const b = $('#daybtn'); if (b) b.firstChild.textContent = v === 'all' ? tr('whole_trip') : dayLabel(v); initMap(); },
     dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
+    gsearch: gSearch, gadd: () => gAdd(Number(el.dataset.i), el), gopen: googleSearch,
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     forceUpdate: async () => {
       toast(tr('loading'));
