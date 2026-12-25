@@ -336,11 +336,19 @@ const fieldsFor = (kind, type) => {
   if (kind === 'places') return [f('name', 'stop_name', { required: true }),
     ...(type !== 'hotel' ? [f('date', 'date', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('time', 'time', { type: 'time' })] : []),
     ...(type === 'hotel' ? [f('checkIn', 'check_in', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate }), f('checkOut', 'check_out', { type: 'date', min: S.trip?.startDate, max: S.trip?.endDate })] : []),
-    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
+    f('city', 'city'), f('address', 'address'), f('country', 'country', { list: S.trip?.countries || [] }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('lat', 'lat', { mode: 'decimal' }), f('lon', 'lon', { mode: 'decimal' }), f('photo', 'photo_url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
   return [f('name', 'name', { required: true }), f('phone', 'phones', { type: 'textarea', ph: tr('phones_hint') }), f('url', 'url', { mode: 'url' }), f('notes', 'notes', { type: 'textarea' })];
 };
 // Tries the exact address, then the place name, then just the city: a rough position beats no position.
 async function geocodeItem(it, lang = 'en') {
+  // Google finds the exact hotel / restaurant by name (Nominatim often only knows the town).
+  if (gKey() && it.name) {
+    try {
+      const r = await searchPlaces(gKey(), [it.name, it.city, it.country].filter(Boolean).join(', '), lang);
+      const l = r[0]?.location;
+      if (l && isFinite(l.latitude) && isFinite(l.longitude)) return { lat: l.latitude, lon: l.longitude, rough: false };
+    } catch { /* fall back to the free geocoder */ }
+  }
   const tries = [[it.address || it.name, it.city, it.country], [it.name, it.city, it.country], [it.city, it.country]]
     .map((a) => a.filter(Boolean).join(', ')).filter((q, i, arr) => q && arr.indexOf(q) === i && (i < 2 || (it.city && q !== (it.country || ''))));
   for (let i = 0; i < tries.length; i++) {
@@ -396,12 +404,14 @@ async function saveItem(kind, id, v) {
   for (const [k, val] of Object.entries(v)) data[k] = String(val).trim();
   const old = id ? listFor(kind).find((x) => x.id === id) : null;
   let manual = false;
-  if (kind === 'stops') {
+  let relocate = false;
+  if (kind === 'stops' || kind === 'places') {
     const lat = parseFloat(data.lat), lon = parseFloat(data.lon);
+    if (kind === 'places' && old && coords(old) && data.lat === '' && data.lon === '') relocate = true; // emptied by hand: find it again
     delete data.lat; delete data.lon;
     // coordinates typed by hand (different from the saved ones) win over the address
     if (isFinite(lat) && isFinite(lon) && (!old || lat !== Number(old.lat) || lon !== Number(old.lon))) { data.lat = lat; data.lon = lon; manual = true; }
-    if (!id) data.order = (S.stops.reduce((m, s) => Math.max(m, s.order || 0), 0)) + 1;
+    if (kind === 'stops' && !id) data.order = (S.stops.reduce((m, s) => Math.max(m, s.order || 0), 0)) + 1;
   }
   if (kind === 'places' && !id) data.type = data.type || TYPE_OF_TAB[S.tab];
   const ref = col.doc(id || undefined);
@@ -415,7 +425,7 @@ async function saveItem(kind, id, v) {
   if (kind === 'flights') syncEndSoon();
   if (!data.photo && !(old && old.photo)) autoPhoto(ref, { ...old, ...data });
   // The position follows the address in the background (also when the address was edited).
-  const moved = !old || GEO_KEYS.some((k) => (old[k] || '') !== (data[k] || ''));
+  const moved = relocate || !old || GEO_KEYS.some((k) => (old[k] || '') !== (data[k] || ''));
   if ((kind === 'stops' || kind === 'places') && !manual && (moved || !coords(old)) && !(kind === 'places' && coords(data))) {
     geocodeItem({ ...old, ...data }, S.lang).then(async (g) => {
       if (!g) { if (kind === 'stops') toast(tr('geocode_fail')); return; }
