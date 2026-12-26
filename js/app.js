@@ -127,7 +127,7 @@ function progressDlg(keys) {
 function showText(title, text, speakIt = true) {
   showHtml(`<h3>${esc(title)}</h3><p style="white-space:pre-wrap">${esc(text)}</p>${speakIt ? `<button type="button" class="btn sm" id="dlg-speak">🔊 ${tr('briefing')}</button>` : ''}`);
   const b = $('#dlg-speak');
-  if (b) b.onclick = () => { unlockSpeech(); if (!speak(text, ttsLang(S.lang), null, () => toast(tr('no_voice')))) toast(tr('no_voice')); };
+  if (b) b.onclick = async () => { unlockSpeech(); if (!(await speakSmart(text, null))) toast(tr('no_voice')); };
 }
 
 /* ---------- auth ---------- */
@@ -657,9 +657,28 @@ function paintSpeaking() {
   });
 }
 const stopTalking = () => { stopSpeaking(); S.speaking = null; paintSpeaking(); };
-function talk(key, text, title) {
-  S.speaking = key;
-  const ok = speak(text, ttsLang(S.lang), () => { if (S.speaking === key) { S.speaking = null; paintSpeaking(); } }, () => toast(tr('no_voice')));
+// Speaks in the app language; if the device has no voice for it, translates (online, with the AI key) into a language the device can speak.
+function altVoiceLang() {
+  const all = ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).map((v) => ({ ...v, l: String(v.lang || '').replace('_', '-') })).filter((v) => v.l);
+  const pick = all.find((v) => v.default) || all.find((v) => v.l.toLowerCase().startsWith('en')) || all[0];
+  return pick ? pick.l : null;
+}
+async function speakSmart(text, onEnd, alive = () => true) {
+  const want = ttsLang(S.lang), base = want.split('-')[0];
+  const fail = () => toast(tr('no_voice'));
+  if (voicesFor(base).length || !('speechSynthesis' in window) || !speechSynthesis.getVoices().length) return speak(text, want, onEnd, fail);
+  const alt = altVoiceLang();
+  if (!alt || !aiKey()) return false;
+  let name = alt; try { name = new Intl.DisplayNames(['en'], { type: 'language' }).of(alt) || alt; } catch { /* ignore */ }
+  toast(tr('voice_translating') + ' ' + name);
+  let t;
+  try { t = await askAI(`Translate into ${name}. Output only the translation:\n\n${text}`, 'en', aiKey(), aiProvider(), { system: `You are a translator. Output only the translation in ${name}, nothing else.`, maxTokens: 1500 }); } catch { return false; }
+  if (!alive()) return true;
+  return speak(t, alt, onEnd, fail);
+}
+async function talk(key, text, title) {
+  S.speaking = key; paintSpeaking();
+  const ok = await speakSmart(text, () => { if (S.speaking === key) { S.speaking = null; paintSpeaking(); } }, () => S.speaking === key);
   if (!ok) { S.speaking = null; toast(tr('no_voice')); showText(title, text, false); }
   paintSpeaking();
 }
@@ -1407,7 +1426,7 @@ document.addEventListener('click', (e) => {
     moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}<button type="button" class="btn sec" data-act="openConverter"><i>💱</i> ${tr('converter')}</button><button type="button" class="btn sec" data-act="openOffline"><i>📥</i> ${tr('offline_title')}</button></div>`),
     pickDay: () => { S.mapDay = v; render(); },
     dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
-    snap: snapPlace, snapListen: () => { if (snapRes && !speak(snapRes.name + '. ' + snapRes.notes, ttsLang(S.lang))) toast(tr('no_voice')); }, snapAdd: () => snapAdd(el),
+    snap: snapPlace, snapListen: async () => { if (snapRes && !(await speakSmart(snapRes.name + '. ' + snapRes.notes, null))) toast(tr('no_voice')); }, snapAdd: () => snapAdd(el),
     gsearch: gSearch, gadd: () => gAdd(Number(el.dataset.i), el), gopen: googleSearch,
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
     forceUpdate: async () => {
