@@ -1018,7 +1018,11 @@ function voiceSelect() {
   if (!('speechSynthesis' in window)) return `<p class="muted">${tr('no_voice')}</p>`;
   const base = ttsLang(S.lang).split('-')[0];
   const vs = voicesFor(base);
-  if (!vs.length) return `<p class="muted">${tr('no_voice')}</p>`;
+  if (!vs.length) {
+    const all = speechSynthesis.getVoices();
+    const langs = [...new Set(all.map((v) => String(v.lang).replace('_', '-')))].join(', ');
+    return `<p class="muted">${tr('no_voice')}</p><p class="muted" dir="ltr">${tr('voice_diag')}: ${all.length}${langs ? ' · ' + esc(langs) : ''}</p>${all.length ? `<button type="button" class="btn sec" data-act="testAlt">▶ ${tr('voice_test_alt')}</button>` : `<p class="muted">${tr('voice_install')}</p>`}`;
+  }
   const cur = localStorage.getItem('tts.voice.' + base) || '';
   const gen = (v) => (/female|woman|zira|hazel|susan|samantha|karen|carmit|yelda|milena|tatyana|katya|irina|victoria|ava |allison|moira|tessa|fiona|joana|ioana|google.*(he|ru)/i.test(v.name) ? '♀ ' : /\bmale\b|david|mark|james|asaf|pavel|yuri|dmitri|maxim|ivan|daniel|george|alex|oliver/i.test(v.name) ? '♂ ' : '');
   const tone = localStorage.getItem('tts.pitch') || '1';
@@ -1426,6 +1430,7 @@ document.addEventListener('click', (e) => {
     moreMenu: () => showHtml(`<h3>${tr('more')}</h3><div class="moregrid">${TABS.filter((x) => !NAV_MAIN.includes(x)).map((x) => `<button type="button" class="btn sec" data-act="tab" data-v="${x}"><i>${TAB_ICON[x]}</i> ${tr(x)}</button>`).join('')}<button type="button" class="btn sec" data-act="openConverter"><i>💱</i> ${tr('converter')}</button><button type="button" class="btn sec" data-act="openOffline"><i>📥</i> ${tr('offline_title')}</button></div>`),
     pickDay: () => { S.mapDay = v; render(); },
     dayMenu: () => { const m = $('#daymenu'); if (m) m.toggleAttribute('hidden'); },
+    testAlt: () => { unlockSpeech(); const l = altVoiceLang(); if (!l || !speak('Hello. This is a voice test.', l, null, () => toast(tr('no_voice')))) toast(tr('no_voice')); },
     snap: snapPlace, snapListen: async () => { if (snapRes && !(await speakSmart(snapRes.name + '. ' + snapRes.notes, null))) toast(tr('no_voice')); }, snapAdd: () => snapAdd(el),
     gsearch: gSearch, gadd: () => gAdd(Number(el.dataset.i), el), gopen: googleSearch,
     add: () => addItem(kind), edit: () => editItem(kind, id), del: () => delItem(kind, id),
