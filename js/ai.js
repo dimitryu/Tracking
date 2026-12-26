@@ -57,28 +57,35 @@ export function stopSpeaking() { speakId++; if ('speechSynthesis' in window) spe
 export function unlockSpeech() {
   try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch { /* ignore */ }
 }
-export function speak(text, ttsLang, onEnd) {
+// Voices for a language. Android reports 'he_IL' or the old code 'iw_IL' for Hebrew, so compare loosely.
+export function voicesFor(base) {
+  if (!('speechSynthesis' in window)) return [];
+  const codes = base === 'he' ? ['he', 'iw'] : [base];
+  return speechSynthesis.getVoices().filter((v) => { const l = String(v.lang || '').toLowerCase().replace('_', '-'); return codes.some((c) => l === c || l.startsWith(c + '-')); });
+}
+export function speak(text, ttsLang, onEnd, onFail) {
   if (!('speechSynthesis' in window)) return false;
   const base = ttsLang.split('-')[0];
   let saved = null; try { saved = localStorage.getItem('tts.voice.' + base); } catch { /* ignore */ }
-  const all = speechSynthesis.getVoices();
-  const voice = (saved && all.find((v) => v.voiceURI === saved)) || all.find((v) => v.lang === ttsLang) ||
-    all.find((v) => v.lang.toLowerCase().startsWith(base));
-  if (!voice && all.length) return false; // voices are loaded and none speaks this language
+  const mine = voicesFor(base);
+  const voice = (saved && speechSynthesis.getVoices().find((v) => v.voiceURI === saved)) || mine.find((v) => String(v.lang).replace('_', '-').toLowerCase() === ttsLang.toLowerCase()) || mine[0];
+  // No matching voice listed (or the list has not loaded yet): still try with just the language; the engine may know it.
   const chunks = splitSpeech(cleanForSpeech(text));
   if (!chunks.length) return false;
   speechSynthesis.cancel();
   const id = ++speakId;
   let pitch = 1; try { pitch = Number(localStorage.getItem('tts.pitch')) || 1; } catch { /* ignore */ }
-  let i = 0;
+  let i = 0, started = false;
+  setTimeout(() => { if (id === speakId && !started) { speakId++; speechSynthesis.cancel(); if (onFail) onFail('silent'); if (onEnd) onEnd(); } }, 4000); // nothing began: tell the user
   const next = () => {
     if (id !== speakId) return;
     if (i >= chunks.length) { if (onEnd) onEnd(); return; }
     const u = new SpeechSynthesisUtterance(chunks[i++]);
     if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = ttsLang;
     u.pitch = pitch;
+    u.onstart = () => { started = true; };
     u.onend = next;
-    u.onerror = (e) => { if (id === speakId && e.error !== 'interrupted' && e.error !== 'canceled') { speakId++; if (onEnd) onEnd(); } };
+    u.onerror = (e) => { if (id === speakId && e.error !== 'interrupted' && e.error !== 'canceled') { speakId++; if (onFail) onFail(e.error); if (onEnd) onEnd(); } };
     speechSynthesis.speak(u);
   };
   setTimeout(next, 60); // Chrome drops a speak() issued in the same tick as cancel()

@@ -5,7 +5,7 @@ import { findPhoto, countryPhoto } from './photo.js';
 import { searchPlaces, placePhoto, toCard, mapsShowUrl } from './gplaces.js';
 import { geocode, geocodeAirport } from './geo.js';
 import { createExtras, CURRENCIES } from './extras.js';
-import { askAI, speak, stopSpeaking, unlockSpeech, PROVIDERS } from './ai.js';
+import { askAI, speak, stopSpeaking, unlockSpeech, voicesFor, PROVIDERS } from './ai.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -127,7 +127,7 @@ function progressDlg(keys) {
 function showText(title, text, speakIt = true) {
   showHtml(`<h3>${esc(title)}</h3><p style="white-space:pre-wrap">${esc(text)}</p>${speakIt ? `<button type="button" class="btn sm" id="dlg-speak">🔊 ${tr('briefing')}</button>` : ''}`);
   const b = $('#dlg-speak');
-  if (b) b.onclick = () => { unlockSpeech(); if (!speak(text, ttsLang(S.lang))) toast(tr('no_voice')); };
+  if (b) b.onclick = () => { unlockSpeech(); if (!speak(text, ttsLang(S.lang), null, () => toast(tr('no_voice')))) toast(tr('no_voice')); };
 }
 
 /* ---------- auth ---------- */
@@ -659,7 +659,7 @@ function paintSpeaking() {
 const stopTalking = () => { stopSpeaking(); S.speaking = null; paintSpeaking(); };
 function talk(key, text, title) {
   S.speaking = key;
-  const ok = speak(text, ttsLang(S.lang), () => { if (S.speaking === key) { S.speaking = null; paintSpeaking(); } });
+  const ok = speak(text, ttsLang(S.lang), () => { if (S.speaking === key) { S.speaking = null; paintSpeaking(); } }, () => toast(tr('no_voice')));
   if (!ok) { S.speaking = null; toast(tr('no_voice')); showText(title, text, false); }
   paintSpeaking();
 }
@@ -998,7 +998,7 @@ const applyFont = () => { document.documentElement.style.fontSize = 16 * (FONT_S
 function voiceSelect() {
   if (!('speechSynthesis' in window)) return `<p class="muted">${tr('no_voice')}</p>`;
   const base = ttsLang(S.lang).split('-')[0];
-  const vs = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(base));
+  const vs = voicesFor(base);
   if (!vs.length) return `<p class="muted">${tr('no_voice')}</p>`;
   const cur = localStorage.getItem('tts.voice.' + base) || '';
   const gen = (v) => (/female|woman|zira|hazel|susan|samantha|karen|carmit|yelda|milena|tatyana|katya|irina|victoria|ava |allison|moira|tessa|fiona|joana|ioana|google.*(he|ru)/i.test(v.name) ? '♀ ' : /\bmale\b|david|mark|james|asaf|pavel|yuri|dmitri|maxim|ivan|daniel|george|alex|oliver/i.test(v.name) ? '♂ ' : '');
