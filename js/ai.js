@@ -1,4 +1,4 @@
-import { cleanForSpeech } from './lib.js';
+import { cleanForSpeech, splitSpeech } from './lib.js';
 // AI helper. The key lives only in this device's localStorage and is sent only to the chosen provider.
 export const PROVIDERS = {
   claude: { label: 'Claude (Anthropic)', model: 'claude-haiku-5-5' },
@@ -49,22 +49,38 @@ export async function askAI(prompt, lang, key, provider = 'claude', opts = {}) {
 }
 
 // Speak text with a voice matching the language. Returns false if the device has no such voice.
+// Long texts are spoken piece by piece (one long utterance goes silent on many phones).
 let speakId = 0;
 export const isSpeaking = () => 'speechSynthesis' in window && (speechSynthesis.speaking || speechSynthesis.pending);
 export function stopSpeaking() { speakId++; if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+// Phones allow speech only after a tap: call this inside the tap handler, before any waiting (e.g. for the AI answer).
+export function unlockSpeech() {
+  try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch { /* ignore */ }
+}
 export function speak(text, ttsLang, onEnd) {
   if (!('speechSynthesis' in window)) return false;
   const base = ttsLang.split('-')[0];
   let saved = null; try { saved = localStorage.getItem('tts.voice.' + base); } catch { /* ignore */ }
-  const voice = (saved && speechSynthesis.getVoices().find((v) => v.voiceURI === saved)) || speechSynthesis.getVoices().find((v) => v.lang === ttsLang) ||
-    speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(base));
-  if (!voice) return false;
+  const all = speechSynthesis.getVoices();
+  const voice = (saved && all.find((v) => v.voiceURI === saved)) || all.find((v) => v.lang === ttsLang) ||
+    all.find((v) => v.lang.toLowerCase().startsWith(base));
+  if (!voice && all.length) return false; // voices are loaded and none speaks this language
+  const chunks = splitSpeech(cleanForSpeech(text));
+  if (!chunks.length) return false;
   speechSynthesis.cancel();
   const id = ++speakId;
-  const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
-  u.voice = voice; u.lang = voice.lang;
-  try { u.pitch = Number(localStorage.getItem('tts.pitch')) || 1; } catch { /* ignore */ }
-  u.onend = u.onerror = () => { if (id === speakId && onEnd) onEnd(); };
-  speechSynthesis.speak(u);
+  let pitch = 1; try { pitch = Number(localStorage.getItem('tts.pitch')) || 1; } catch { /* ignore */ }
+  let i = 0;
+  const next = () => {
+    if (id !== speakId) return;
+    if (i >= chunks.length) { if (onEnd) onEnd(); return; }
+    const u = new SpeechSynthesisUtterance(chunks[i++]);
+    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = ttsLang;
+    u.pitch = pitch;
+    u.onend = next;
+    u.onerror = (e) => { if (id === speakId && e.error !== 'interrupted' && e.error !== 'canceled') { speakId++; if (onEnd) onEnd(); } };
+    speechSynthesis.speak(u);
+  };
+  setTimeout(next, 60); // Chrome drops a speak() issued in the same tick as cancel()
   return true;
 }

@@ -5,7 +5,7 @@ import { findPhoto, countryPhoto } from './photo.js';
 import { searchPlaces, placePhoto, toCard, mapsShowUrl } from './gplaces.js';
 import { geocode, geocodeAirport } from './geo.js';
 import { createExtras, CURRENCIES } from './extras.js';
-import { askAI, speak, stopSpeaking, PROVIDERS } from './ai.js';
+import { askAI, speak, stopSpeaking, unlockSpeech, PROVIDERS } from './ai.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -127,7 +127,7 @@ function progressDlg(keys) {
 function showText(title, text, speakIt = true) {
   showHtml(`<h3>${esc(title)}</h3><p style="white-space:pre-wrap">${esc(text)}</p>${speakIt ? `<button type="button" class="btn sm" id="dlg-speak">🔊 ${tr('briefing')}</button>` : ''}`);
   const b = $('#dlg-speak');
-  if (b) b.onclick = () => { if (!speak(text, ttsLang(S.lang))) toast(tr('no_voice')); };
+  if (b) b.onclick = () => { unlockSpeech(); if (!speak(text, ttsLang(S.lang))) toast(tr('no_voice')); };
 }
 
 /* ---------- auth ---------- */
@@ -1391,6 +1391,7 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const { act, id, kind, v, uid: u, role } = el.dataset;
+  if (['listen', 'explain', 'briefing', 'snapListen'].includes(act)) unlockSpeech();
   if (el.tagName === 'A' && act === 'lang') e.preventDefault();
   const run = {
     ...X.acts,

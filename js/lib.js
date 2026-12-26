@@ -275,3 +275,19 @@ export function findAirport(text, list) {
   const hits = list.filter((a) => plain(a[2]) === n || plain(a[1]).includes(n) || (plain(a[2]).length > 3 && n.includes(plain(a[2]))));
   return hits.sort((x, y) => rank(x) - rank(y))[0] || null;
 }
+
+// Speech engines (Chrome on Android especially) go silent on long texts: speak in short pieces at sentence ends.
+export function splitSpeech(text, max = 160) {
+  const out = [];
+  for (const para of String(text || '').split(/\n+/)) {
+    let cur = '';
+    for (const s of para.split(/(?<=[.!?…:;])\s+/)) {
+      if (cur && (cur + ' ' + s).length > max) { out.push(cur); cur = ''; }
+      let rest = s;
+      while (rest.length > max) { const cut = rest.lastIndexOf(' ', max); const at = cut > 40 ? cut : max; out.push((cur ? cur + ' ' : '') + rest.slice(0, at)); cur = ''; rest = rest.slice(at).trim(); }
+      cur = cur ? cur + ' ' + rest : rest;
+    }
+    if (cur.trim()) out.push(cur.trim());
+  }
+  return out.filter((x) => x.trim());
+}

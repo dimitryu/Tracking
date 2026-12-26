@@ -259,3 +259,12 @@ test('routeWaypoints: any flight day ends/starts at its airport (mid-trip flight
   assert.deepEqual(routeWaypoints(stops, fl, '2027-01-02').map((w) => (w.type === 'airport' ? 'air:' + w.query : w.stop.id)), ['a', 'air:FCO', 'air:CDG']);
   assert.deepEqual(routeWaypoints(stops, fl, '2027-01-03').map((w) => (w.type === 'airport' ? 'air:' + w.query : w.stop.id)), ['b']);
 });
+
+import { splitSpeech } from '../js/lib.js';
+test('splitSpeech: short pieces at sentence ends, nothing lost', () => {
+  const text = 'First sentence here. Second one follows! ' + 'word '.repeat(80) + '\nNew paragraph.';
+  const parts = splitSpeech(text, 100);
+  assert.ok(parts.length >= 4 && parts.every((p) => p.length <= 110));
+  assert.equal(parts.join(' ').replace(/\s+/g, ' ').trim(), text.replace(/\s+/g, ' ').trim());
+  assert.deepEqual(splitSpeech(''), []);
+});
