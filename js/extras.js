@@ -111,6 +111,8 @@ export function createExtras(c) {
 
   /* ----- live location of participants ----- */
   let sendPos = () => {};
+  // one-time: switch live location + show participants on for devices that already used the app
+  try { if (!localStorage.getItem('liveDefault1')) { localStorage.setItem('liveLoc', '1'); localStorage.setItem('showPeople', '1'); localStorage.setItem('liveDefault1', '1'); } } catch {}
   const liveOn = () => localStorage.getItem('liveLoc') !== '0';
   function setLive(on) {
     if (on && !confirm(tr('live_confirm'))) return;
