@@ -63,7 +63,7 @@ export function voicesFor(base) {
   const codes = base === 'he' ? ['he', 'iw'] : [base];
   return speechSynthesis.getVoices().filter((v) => { const l = String(v.lang || '').toLowerCase().replace('_', '-'); return codes.some((c) => l === c || l.startsWith(c + '-')); });
 }
-export function speak(text, ttsLang, onEnd, onFail) {
+export function speak(text, ttsLang, onEnd, onFail, onStart) {
   if (!('speechSynthesis' in window)) return false;
   const base = ttsLang.split('-')[0];
   let saved = null; try { saved = localStorage.getItem('tts.voice.' + base); } catch { /* ignore */ }
@@ -73,6 +73,7 @@ export function speak(text, ttsLang, onEnd, onFail) {
   const chunks = splitSpeech(cleanForSpeech(text));
   if (!chunks.length) return false;
   speechSynthesis.cancel();
+  try { speechSynthesis.resume(); } catch { /* a paused engine queues silently */ }
   const id = ++speakId;
   let pitch = 1; try { pitch = Number(localStorage.getItem('tts.pitch')) || 1; } catch { /* ignore */ }
   let i = 0, started = false;
@@ -83,7 +84,7 @@ export function speak(text, ttsLang, onEnd, onFail) {
     const u = new SpeechSynthesisUtterance(chunks[i++]);
     if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = ttsLang;
     u.pitch = pitch;
-    u.onstart = () => { started = true; };
+    u.onstart = () => { if (!started && onStart) onStart(voice ? voice.name : ttsLang); started = true; };
     u.onend = next;
     u.onerror = (e) => { if (id === speakId && e.error !== 'interrupted' && e.error !== 'canceled') { speakId++; if (onFail) onFail(e.error); if (onEnd) onEnd(); } };
     speechSynthesis.speak(u);

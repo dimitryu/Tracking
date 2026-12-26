@@ -665,7 +665,7 @@ function altVoiceLang() {
 }
 async function speakSmart(text, onEnd, alive = () => true) {
   const want = ttsLang(S.lang), base = want.split('-')[0];
-  const fail = () => toast(tr('no_voice'));
+  const fail = (c) => toast(tr('no_voice') + (c ? ' [' + c + ']' : ''));
   if (voicesFor(base).length || !('speechSynthesis' in window) || !speechSynthesis.getVoices().length) return speak(text, want, onEnd, fail);
   const alt = altVoiceLang();
   if (!alt || !aiKey()) return false;
@@ -1458,7 +1458,7 @@ document.addEventListener('click', (e) => {
     testGKey,
     voiceTone: () => { localStorage.setItem('tts.pitch', v); render(); setTimeout(() => { stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); }, 80); },
     fontSize: () => { localStorage.setItem('fontSize', v); applyFont(); render(); },
-    testVoice: () => { stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); },
+    testVoice: () => { unlockSpeech(); stopSpeaking(); if (!speak(tr('voice_sample'), ttsLang(S.lang), null, (c) => toast(tr('no_voice') + ' [' + c + ']'), (n) => toast('🔊 ' + n + ' — ' + tr('voice_playing')))) toast(tr('no_voice')); },
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
   }[act];
   if (run) run(el.dataset);
