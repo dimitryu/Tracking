@@ -111,7 +111,7 @@ export function createExtras(c) {
 
   /* ----- live location of participants ----- */
   let sendPos = () => {};
-  const liveOn = () => localStorage.getItem('liveLoc') === '1';
+  const liveOn = () => localStorage.getItem('liveLoc') !== '0';
   function setLive(on) {
     if (on && !confirm(tr('live_confirm'))) return;
     localStorage.setItem('liveLoc', on ? '1' : '0');
