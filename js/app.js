@@ -665,16 +665,22 @@ function altVoiceLang() {
 }
 async function speakSmart(text, onEnd, alive = () => true) {
   const want = ttsLang(S.lang), base = want.split('-')[0];
-  const fail = (c) => toast(tr('no_voice') + (c ? ' [' + c + ']' : ''));
-  if (voicesFor(base).length || !('speechSynthesis' in window) || !speechSynthesis.getVoices().length) return speak(text, want, onEnd, fail);
-  const alt = altVoiceLang();
-  if (!alt || !aiKey()) return false;
-  let name = alt; try { name = new Intl.DisplayNames(['en'], { type: 'language' }).of(alt) || alt; } catch { /* ignore */ }
-  toast(tr('voice_translating') + ' ' + name);
-  let t;
-  try { t = await askAI(`Translate into ${name}. Output only the translation:\n\n${text}`, 'en', aiKey(), aiProvider(), { system: `You are a translator. Output only the translation in ${name}, nothing else.`, maxTokens: 1500 }); } catch { return false; }
-  if (!alive()) return true;
-  return speak(t, alt, onEnd, fail);
+  const fail = (c) => toast(tr('no_voice') + (c ? ' [' + c + ']' : '') + (/synthesis|unavailable/.test(c || '') ? '. ' + tr('voice_fix') : ''));
+  // Translate (online, AI key) into a language this device can speak.
+  const viaAlt = async (code) => {
+    const alt = altVoiceLang();
+    if (!alt || !aiKey() || alt.toLowerCase().startsWith(base)) { fail(code); return; }
+    let name = alt; try { name = new Intl.DisplayNames(['en'], { type: 'language' }).of(alt) || alt; } catch { /* ignore */ }
+    toast(tr('voice_translating') + ' ' + name);
+    let t;
+    try { t = await askAI(`Translate into ${name}. Output only the translation:\n\n${text}`, 'en', aiKey(), aiProvider(), { system: `You are a translator. Output only the translation in ${name}, nothing else.`, maxTokens: 1500 }); } catch { fail(code); return; }
+    if (alive()) speak(t, alt, onEnd, fail);
+  };
+  const have = voicesFor(base).length || !('speechSynthesis' in window) || !speechSynthesis.getVoices().length;
+  if (have) return speak(text, want, onEnd, viaAlt);
+  if (!altVoiceLang() || !aiKey()) return false;
+  await viaAlt('no-voice');
+  return true;
 }
 async function talk(key, text, title) {
   S.speaking = key; paintSpeaking();
@@ -1458,7 +1464,7 @@ document.addEventListener('click', (e) => {
     testGKey,
     voiceTone: () => { localStorage.setItem('tts.pitch', v); render(); setTimeout(() => { stopSpeaking(); speak(tr('voice_sample'), ttsLang(S.lang)); }, 80); },
     fontSize: () => { localStorage.setItem('fontSize', v); applyFont(); render(); },
-    testVoice: () => { unlockSpeech(); stopSpeaking(); if (!speak(tr('voice_sample'), ttsLang(S.lang), null, (c) => toast(tr('no_voice') + ' [' + c + ']'), (n) => toast('🔊 ' + n + ' — ' + tr('voice_playing')))) toast(tr('no_voice')); },
+    testVoice: () => { unlockSpeech(); stopSpeaking(); if (!speak(tr('voice_sample'), ttsLang(S.lang), null, (c) => toast(tr('no_voice') + ' [' + c + ']' + (/synthesis|unavailable/.test(c || '') ? '. ' + tr('voice_fix') : '')), (n) => toast('🔊 ' + n + ' — ' + tr('voice_playing')))) toast(tr('no_voice')); },
     testKey: () => runAI('Say hello in one short sentence.', tr('test_key'), false),
   }[act];
   if (run) run(el.dataset);

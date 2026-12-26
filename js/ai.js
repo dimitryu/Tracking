@@ -76,17 +76,23 @@ export function speak(text, ttsLang, onEnd, onFail, onStart) {
   try { speechSynthesis.resume(); } catch { /* a paused engine queues silently */ }
   const id = ++speakId;
   let pitch = 1; try { pitch = Number(localStorage.getItem('tts.pitch')) || 1; } catch { /* ignore */ }
-  let i = 0, started = false;
+  // If the chosen voice cannot synthesize (data not installed / offline), try the other voices, then just the language.
+  const cands = [voice, ...mine.filter((v) => v !== voice), null].filter((v, k, arr) => arr.indexOf(v) === k);
+  let ci = 0, i = 0, started = false;
   setTimeout(() => { if (id === speakId && !started) { speakId++; speechSynthesis.cancel(); if (onFail) onFail('silent'); if (onEnd) onEnd(); } }, 4000); // nothing began: tell the user
   const next = () => {
     if (id !== speakId) return;
     if (i >= chunks.length) { if (onEnd) onEnd(); return; }
     const u = new SpeechSynthesisUtterance(chunks[i++]);
-    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = ttsLang;
+    const cv = cands[ci];
+    if (cv) { u.voice = cv; u.lang = cv.lang; } else u.lang = ttsLang;
     u.pitch = pitch;
-    u.onstart = () => { if (!started && onStart) onStart(voice ? voice.name : ttsLang); started = true; };
+    u.onstart = () => { if (!started && onStart) onStart(cv ? cv.name : ttsLang); started = true; };
     u.onend = next;
-    u.onerror = (e) => { if (id === speakId && e.error !== 'interrupted' && e.error !== 'canceled') { speakId++; if (onFail) onFail(e.error); if (onEnd) onEnd(); } };
+    u.onerror = (e) => {
+      if (id !== speakId || e.error === 'interrupted' || e.error === 'canceled') return;
+      if (!started && ci < cands.length - 1) { ci++; i--; next(); return; }
+      { speakId++; if (onFail) onFail(e.error); if (onEnd) onEnd(); } };
     speechSynthesis.speak(u);
   };
   setTimeout(next, 60); // Chrome drops a speak() issued in the same tick as cancel()
